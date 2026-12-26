@@ -10,7 +10,23 @@ A clean, pitch-black (`#000000`) dual-boot experience built to work **dynamicall
 
 ## Which Installer Should I Run?
 
-### Option A — Side-by-Side Icons with `←` / `→` Keys (**Recommended — matches the preview!**)
+### Option A — Real 60fps Animated UEFI Bootloader (**EXACT match to the preview video!**)
+Neither GRUB2 nor rEFInd can play live animations. `install-uefi.sh` compiles our custom C UEFI bootloader (`uefi-boot/oled_boot.c`) that runs **directly in UEFI at 60fps** on any laptop — pure `#000000` OLED black, vector-crisp side-by-side **Ubuntu (left) + Windows 11 (right)**, velocity-stretched open horizon beam, single smooth glowing blink (`1 → 2 → 3` / `1 → 2 → 3 → 4`), centered handoff, **twin ghost-echo silhouette ripples**, and direct UEFI chainloading!
+
+```bash
+git clone https://github.com/sskesavit-hub/oled-dualboot-grub.git
+cd oled-dualboot-grub
+chmod +x install-uefi.sh uninstall-uefi.sh
+sudo ./install-uefi.sh
+sudo reboot
+```
+- **Secure Boot:** Disable Secure Boot in BIOS (`F10 → Boot Options → Secure Boot → Disabled` on HP Victus; `F2`/`Del` on other laptops) so the custom unsigned `.efi` bootloader is allowed to run.
+- **Safe:** Never overwrites Ubuntu or Windows EFI files — adds a standalone `OLED Dual-Boot` UEFI entry.
+- **Controls:** `←`/`→` switch · `Enter` boot · `M` toggle Mono/Color · `G` jump to GRUB · `Esc` reboot.
+- **Flags:** `--no-timeout` (default), `--timeout=5`, `--mono`, `--color`, `--default=ubuntu|windows`.
+- **Uninstall:** `sudo ./uninstall-uefi.sh`
+
+### Option B — Side-by-Side Static Icons with rEFInd (`←` / `→` Keys, Works With Secure Boot)
 Standard **GRUB2** only supports a **vertical text list**. For **huge centered side-by-side Ubuntu + Windows 11 icons** with our open horizon-beam selector underneath and `←` / `→` switching, install the **rEFInd** theme:
 
 ```bash
