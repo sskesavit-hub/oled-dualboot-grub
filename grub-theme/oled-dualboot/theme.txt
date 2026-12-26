@@ -1,8 +1,9 @@
 # OLED Dual-Boot GRUB2 Theme
 # Dynamic percentage layout — scales cleanly on ANY laptop resolution & aspect ratio
-# (1366x768, 1920x1080, 2560x1440, 2880x1800, 3840x2160, 16:9, 16:10, 3:2)
+# Note: GRUB2's built-in boot_menu only supports a vertical list.
+# For true side-by-side horizontal Ubuntu + Windows icons with <- / -> keys,
+# use the included refind-theme/oled-dualboot/ installer (sudo ./install-refind.sh).
 
-# Global settings
 title-text: ""
 desktop-color: "#000000"
 desktop-image: "background.png"
@@ -10,10 +11,10 @@ desktop-image-scale-method: "stretch"
 desktop-image-h-align: "center"
 desktop-image-v-align: "center"
 terminal-border: "0"
-terminal-left: "8%"
-terminal-top: "12%"
-terminal-width: "84%"
-terminal-height: "76%"
+terminal-left: "10%"
+terminal-top: "14%"
+terminal-width: "80%"
+terminal-height: "72%"
 
 # Subtle top UEFI label
 + label {
@@ -26,42 +27,41 @@ terminal-height: "76%"
   color = "#5c5c5c"
 }
 
-# Subtle top center brand mark
+# Subtle top center title
 + label {
   top = 7%
   left = 30%
   width = 40%
   height = 24
-  text = "DUAL BOOT"
+  text = "OLED DUAL BOOT"
   align = "center"
   color = "#666666"
 }
 
-# Dynamic OS selector menu (centered automatically on any laptop screen)
-# Uses open horizon-beam bottom indicator — zero box, zero circle.
+# Tightly centered OS selector menu (prevents stretched underline bar across whole screen)
 + boot_menu {
-  left = 25%
-  top = 34%
-  width = 50%
-  height = 36%
-  item_color = "#7a7a7a"
+  left = 34%
+  top = 33%
+  width = 32%
+  height = 38%
+  item_color = "#666666"
   selected_item_color = "#ffffff"
   item_height = 68
-  item_padding = 18
-  item_spacing = 18
-  item_icon_space = 24
-  icon_width = 52
-  icon_height = 52
+  item_padding = 16
+  item_spacing = 14
+  item_icon_space = 22
+  icon_width = 54
+  icon_height = 54
   selected_item_pixmap_style = "select_*.png"
   scrollbar = false
 }
 
-# Minimal hairline auto-boot countdown bar
+# Minimal hairline auto-boot countdown bar (removed automatically when --no-timeout is chosen)
 + progress_bar {
   id = "__timeout__"
-  left = 38%
-  top = 84%
-  width = 24%
+  left = 40%
+  top = 83%
+  width = 20%
   height = 2
   show_text = false
   fg_color = "#ffffff"
@@ -71,11 +71,11 @@ terminal-height: "76%"
 
 # Quiet key hints at bottom
 + label {
-  top = 89%
+  top = 88%
   left = 15%
   width = 70%
   height = 26
   text = "↑ ↓  SELECT     ·     ENTER  BOOT     ·     E  EDIT     ·     C  CONSOLE"
   align = "center"
-  color = "#5a5a5a"
+  color = "#5c5c5c"
 }

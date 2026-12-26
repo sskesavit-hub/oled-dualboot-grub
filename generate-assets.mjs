@@ -13,9 +13,12 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const GRUB_DIR = path.join(ROOT, 'grub-theme', 'oled-dualboot');
 const ICONS_DIR = path.join(GRUB_DIR, 'icons');
 const PLY_DIR = path.join(ROOT, 'plymouth-theme', 'oled-ubuntu');
+const REFIND_DIR = path.join(ROOT, 'refind-theme', 'oled-dualboot');
+const REFIND_ICONS = path.join(REFIND_DIR, 'icons');
 
 fs.mkdirSync(ICONS_DIR, {recursive: true});
 fs.mkdirSync(PLY_DIR, {recursive: true});
+fs.mkdirSync(REFIND_ICONS, {recursive: true});
 
 // ---- Minimal CRC32 + PNG encoder (RGBA8) ----
 const crcTable = new Uint32Array(256);
@@ -512,6 +515,69 @@ for (const winAlias of ['windows11', 'windows10', 'win', 'os-windows']) {
   const fill = Buffer.alloc(4 * 4 * 4);
   for (let i = 0; i < 16 * 4; i += 4) { fill[i] = 255; fill[i + 1] = 255; fill[i + 2] = 255; fill[i + 3] = 235; }
   savePng(path.join(GRUB_DIR, 'progress_fill.png'), 4, 4, fill);
+}
+
+// ---- 3b. rEFInd Horizontal Side-by-Side OLED Theme Assets (matches uploaded image 1:1!) ----
+{
+  // High-res crisp 192x192 OS icons (side-by-side dead center on ANY UEFI laptop!)
+  renderIcon(path.join(REFIND_ICONS, 'os_ubuntu.png'), 192, (x, y) => evalUbuntu(x, y)[0]);
+  renderIcon(path.join(REFIND_ICONS, 'os_win.png'), 192, evalWindows);
+  renderIcon(path.join(REFIND_ICONS, 'os_win8.png'), 192, evalWindows);
+  renderIcon(path.join(REFIND_ICONS, 'os_arch.png'), 192, evalArch);
+  renderIcon(path.join(REFIND_ICONS, 'os_fedora.png'), 192, evalFedora);
+  renderIcon(path.join(REFIND_ICONS, 'os_debian.png'), 192, evalDebian);
+  renderIcon(path.join(REFIND_ICONS, 'os_linuxmint.png'), 192, evalLinuxMint);
+  renderIcon(path.join(REFIND_ICONS, 'os_pop.png'), 192, evalPop);
+  renderIcon(path.join(REFIND_ICONS, 'os_manjaro.png'), 192, evalManjaro);
+  renderIcon(path.join(REFIND_ICONS, 'os_zorin.png'), 192, evalZorin);
+  renderIcon(path.join(REFIND_ICONS, 'os_opensuse.png'), 192, evalOpenSuse);
+  renderIcon(path.join(REFIND_ICONS, 'os_kali.png'), 192, evalKali);
+  renderIcon(path.join(REFIND_ICONS, 'os_linux.png'), 192, evalGenericLinux);
+  renderIcon(path.join(REFIND_ICONS, 'tool_fwupdate.png'), 64, evalEfiIcon);
+  renderIcon(path.join(REFIND_ICONS, 'func_reset.png'), 64, evalRestartIcon);
+  renderIcon(path.join(REFIND_ICONS, 'func_shutdown.png'), 64, evalShutdownIcon);
+  renderIcon(path.join(REFIND_ICONS, 'func_firmware.png'), 64, evalEfiIcon);
+
+  // selection_big.png (240x240): pure transparent body + crisp open horizon beam right below icon!
+  const bSize = 240;
+  const bBuf = Buffer.alloc(bSize * bSize * 4);
+  for (let py = 0; py < bSize; py++) {
+    for (let px = 0; px < bSize; px++) {
+      const nx = (px - (bSize - 1) / 2) / 96; // tapered beam spans ~192px under the icon
+      const ax = Math.abs(nx);
+      const dy = Math.abs(py - 224);
+      let a = 0;
+      if (ax <= 1 && dy <= 12) {
+        const lineFade = Math.pow(clamp01(1 - ax), 1.6);
+        const hairline = (dy <= 1.0 ? 0.52 : 0) * lineFade;
+        const core = ax <= 0.28 ? smoothstep(2.4, 0.2, dy) * 0.96 : 0;
+        const glow = Math.exp(-Math.pow((py - 224) / 3.8, 2)) * Math.exp(-Math.pow(ax / 0.34, 2)) * 0.22;
+        a = clamp01(Math.max(hairline, core, glow));
+      }
+      const idx = (py * bSize + px) * 4;
+      bBuf[idx] = 255; bBuf[idx + 1] = 255; bBuf[idx + 2] = 255;
+      bBuf[idx + 3] = Math.round(a * 255);
+    }
+  }
+  savePng(path.join(REFIND_DIR, 'selection_big.png'), bSize, bSize, bBuf);
+
+  // selection_small.png (80x80): minimal crisp dot underline for bottom utility tools
+  const smSize = 80;
+  const smBuf = Buffer.alloc(smSize * smSize * 4);
+  for (let py = 0; py < smSize; py++) {
+    for (let px = 0; px < smSize; px++) {
+      const dx = Math.abs(px - (smSize - 1) / 2);
+      const dy = Math.abs(py - 72);
+      const a = dx <= 16 ? smoothstep(2.0, 0.2, dy) * 0.9 : 0;
+      const idx = (py * smSize + px) * 4;
+      smBuf[idx] = 255; smBuf[idx + 1] = 255; smBuf[idx + 2] = 255;
+      smBuf[idx + 3] = Math.round(clamp01(a) * 255);
+    }
+  }
+  savePng(path.join(REFIND_DIR, 'selection_small.png'), smSize, smSize, smBuf);
+
+  // Copy pure #000000 background for rEFInd
+  fs.copyFileSync(path.join(GRUB_DIR, 'background.png'), path.join(REFIND_DIR, 'background.png'));
 }
 
 // ---- 4. Plymouth Animated Ubuntu Boot Splash (72 crisp 280x280 frames) ----

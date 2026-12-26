@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <mask id="zorin-cut">
+      <rect width="200" height="200" fill="#fff"/>
+      <line x1="46" y1="128" x2="154" y2="72" stroke="#000" stroke-width="20"/>
+      <rect x="44" y="69" width="112" height="14" fill="#000"/>
+      <rect x="44" y="117" width="112" height="14" fill="#000"/>
+    </mask>
+  </defs>
+  <polygon points="66,42 134,42 166,100 134,158 66,158 34,100" fill="#fff" mask="url(#zorin-cut)"/>
+</svg>

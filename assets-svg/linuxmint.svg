@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <mask id="mint-cut">
+      <rect width="200" height="200" fill="#fff"/>
+      <rect x="52" y="60" width="100" height="84" rx="18" fill="none" stroke="#000" stroke-width="9"/>
+      <path d="M 72 76 L 72 116 L 88 116" fill="none" stroke="#000" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 98 116 L 98 95 A 8 8 0 0 1 114 95 L 114 116 M 114 95 A 8 8 0 0 1 130 95 L 130 116" fill="none" stroke="#000" stroke-width="9.6" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#mint-cut)">
+    <rect x="36" y="44" width="128" height="112" rx="24" fill="#fff"/>
+    <rect x="36" y="44" width="60" height="60" rx="5" fill="#fff"/>
+  </g>
+</svg>

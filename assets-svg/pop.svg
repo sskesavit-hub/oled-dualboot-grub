@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <mask id="pop-cut">
+      <rect width="200" height="200" fill="#fff"/>
+      <line x1="74" y1="72" x2="86" y2="124" stroke="#000" stroke-width="16" stroke-linecap="round"/>
+      <path d="M 80 76 A 16 16 0 1 1 88 106" fill="none" stroke="#000" stroke-width="14" stroke-linecap="round"/>
+      <line x1="122" y1="70" x2="116" y2="108" stroke="#000" stroke-width="15" stroke-linecap="round"/>
+      <circle cx="114" cy="126" r="7" fill="#000"/>
+      <line x1="68" y1="142" x2="132" y2="142" stroke="#000" stroke-width="8" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <circle cx="100" cy="100" r="66" fill="#fff" mask="url(#pop-cut)"/>
+</svg>

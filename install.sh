@@ -138,6 +138,14 @@ if [[ "$INSTALL_GRUB" -eq 1 ]]; then
   set_grub_var "GRUB_THEME" "\"$THEME_DEST/theme.txt\""
   set_grub_var "GRUB_DISABLE_OS_PROBER" "false"
 
+  # Ensure os-prober exists so Windows Boot Manager shows up automatically
+  if ! command -v os-prober >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      echo "      Installing os-prober to detect Windows dual-boot ..."
+      apt-get install -y os-prober || true
+    fi
+  fi
+
   echo "[2/3] Regenerating GRUB config ..."
   if command -v update-grub >/dev/null 2>&1; then
     update-grub
@@ -147,6 +155,13 @@ if [[ "$INSTALL_GRUB" -eq 1 ]]; then
     grub-mkconfig -o "$GRUB_ROOT/grub.cfg"
   else
     echo "Warning: No grub-mkconfig/update-grub command found." >&2
+  fi
+
+  if ! grep -qi 'windows' "$GRUB_ROOT/grub.cfg" 2>/dev/null; then
+    echo ""
+    echo "      Note: Windows wasn't auto-detected in grub.cfg."
+    echo "      If you dual-boot Windows, check that Fast Startup / BitLocker aren't hiding it,"
+    echo "      or use sudo ./install-refind.sh for automatic side-by-side UEFI detection."
   fi
 fi
 
