@@ -543,15 +543,15 @@ for (const winAlias of ['windows11', 'windows10', 'win', 'os-windows']) {
   const bBuf = Buffer.alloc(bSize * bSize * 4);
   for (let py = 0; py < bSize; py++) {
     for (let px = 0; px < bSize; px++) {
-      const nx = (px - (bSize - 1) / 2) / 96; // tapered beam spans ~192px under the icon
+      const nx = (px - (bSize - 1) / 2) / 104; // wider crisp tapered beam under icon
       const ax = Math.abs(nx);
       const dy = Math.abs(py - 224);
       let a = 0;
-      if (ax <= 1 && dy <= 12) {
-        const lineFade = Math.pow(clamp01(1 - ax), 1.6);
-        const hairline = (dy <= 1.0 ? 0.52 : 0) * lineFade;
-        const core = ax <= 0.28 ? smoothstep(2.4, 0.2, dy) * 0.96 : 0;
-        const glow = Math.exp(-Math.pow((py - 224) / 3.8, 2)) * Math.exp(-Math.pow(ax / 0.34, 2)) * 0.22;
+      if (ax <= 1 && dy <= 14) {
+        const lineFade = Math.pow(clamp01(1 - ax), 1.45);
+        const hairline = (dy <= 1.2 ? 0.58 : 0) * lineFade;
+        const core = ax <= 0.34 ? smoothstep(3.2, 0.4, dy) * 1.0 : 0;
+        const glow = Math.exp(-Math.pow((py - 224) / 4.4, 2)) * Math.exp(-Math.pow(ax / 0.4, 2)) * 0.28;
         a = clamp01(Math.max(hairline, core, glow));
       }
       const idx = (py * bSize + px) * 4;
