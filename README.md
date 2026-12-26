@@ -1,5 +1,9 @@
 # OLED Dual-Boot GRUB2 + Animated Plymouth Theme
 
+<p align="center">
+  <img src="preview.gif" alt="OLED Dual-Boot GRUB Preview" width="760" />
+</p>
+
 A clean, pitch-black (`#000000`) dual-boot theme built to work **dynamically on any laptop** — any screen resolution (`1366×768`, `1920×1080`, `2560×1440`, `2880×1800`, `3840×2160`), any aspect ratio (`16:9`, `16:10`, `3:2`), any disk/NVMe layout, and any major Linux distro.
 
 ## How Real Boot Animation Works on a Laptop
