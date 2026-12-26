@@ -12,12 +12,22 @@ A clean, pitch-black (`#000000`) dual-boot theme built to work **dynamically on 
 - **Note on Windows:** After GRUB hands control to Windows Boot Manager, Windows takes over the display directly (so custom Linux Plymouth animations run only on the Linux boot path).
 
 ## Install (on Ubuntu or any Linux dual-boot laptop)
-Copy this `oled-dualboot-grub` folder to your laptop (USB or shared folder), then run:
-
 ```bash
+git clone https://github.com/sskesavit-hub/oled-dualboot-grub.git
 cd oled-dualboot-grub
+sudo apt install -y nodejs   # only needed if 'node' isn't installed yet
 chmod +x install.sh uninstall.sh
 sudo ./install.sh
+sudo reboot
+```
+> **Note:** `install.sh` automatically runs `node generate-assets.mjs` if `background.png`, icons, or Plymouth frames are missing, backs up `/etc/default/grub`, clears any stale `GRUB_BACKGROUND=` path, and sets readable permissions (`chmod -R a+rX`) automatically.
+
+### Already Installed? (Fix `bg image not found`)
+```bash
+cd oled-dualboot-grub
+git pull
+sudo ./install.sh
+sudo reboot
 ```
 
 ### Options
@@ -35,19 +45,23 @@ Or pass flags directly to skip the prompt:
 
 ### Uninstall cleanly
 ```bash
+cd oled-dualboot-grub
 sudo ./uninstall.sh
+sudo reboot
 ```
 
-## Regenerate Theme Assets
-If you tweak the icon or blink animation inside `generate-assets.mjs`:
+## Try the Interactive Demo (No Reboot Needed)
+Open `grub-demo.html` in Chrome/Edge (press **`F11`** for fullscreen):
+- **`←` / `→`** — switch OS with velocity-stretched horizon beam & single smooth glow blink
+- **`Enter`** — boot handoff with ghost-echo silhouette ripples & kinetic wordmark
+- **`T`** — toggle auto-boot timer (**Off** / **5s**)
+- **`M`** — toggle **Mono OLED** ↔ **OS Color** accents
+- **`Tab`** — cycle presets (**Dual** / **Triple** / **All Icons**)
+- **`E` / `C`** — sample GRUB entry editor & console
+
+## Regenerate Theme Assets Manually
 ```bash
-node generate-assets.mjs
+node generate-assets.mjs              # regenerate everything (GRUB + 72 Plymouth frames)
+node generate-assets.mjs --icons-only # regenerate only the 16 unique OS/utility icons
+node generate-preview-gif.mjs         # regenerate preview.gif
 ```
-
-## Preview the Full Motion Concept (Ubuntu & Windows 11)
-From `promo-video/` run `npx remotion studio` to preview/render:
-- `GrubDualBoot` — Ubuntu boot (Mono OLED)
-- `GrubDualBootColor` — Ubuntu boot (Orange/Cyan accents)
-- `GrubDualBootWindows` — Windows 11 boot (Mono OLED)
-- `GrubDualBootWindowsColor` — Windows 11 boot (Cyan/Orange accents)
-- `GrubIdleLoop` — 4s seamless ambient loop
