@@ -1,0 +1,68 @@
+# OLED Ubuntu Plymouth Script
+# Dynamically centers on ANY laptop screen resolution & aspect ratio.
+
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+
+FRAME_COUNT = 72;
+frames = [];
+
+for (i = 0; i < FRAME_COUNT; i++) {
+  if (i < 10) {
+    name = "frame-0" + i + ".png";
+  } else {
+    name = "frame-" + i + ".png";
+  }
+  frames[i] = Image(name);
+}
+
+# Compute dynamic center coordinates for whatever resolution this laptop uses
+first_img = frames[0];
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+sprite_x = (screen_w - first_img.GetWidth()) / 2;
+sprite_y = (screen_h - first_img.GetHeight()) / 2;
+
+logo_sprite = Sprite();
+logo_sprite.SetPosition(sprite_x, sprite_y, 10);
+logo_sprite.SetImage(first_img);
+
+# Play smooth single blink + ghost-echo ripple, then hold final crisp frame cleanly
+tick = 0;
+fun refresh_callback() {
+  # Plymouth refresh runs at ~50Hz; advance animation smoothly at ~25Hz
+  idx = Math.Int(tick / 2);
+  if (idx >= FRAME_COUNT) {
+    idx = FRAME_COUNT - 1;
+  }
+  logo_sprite.SetImage(frames[idx]);
+  tick++;
+}
+
+Plymouth.SetRefreshFunction(refresh_callback);
+
+# Keep password prompt minimal & centered if disk encryption (LUKS) is enabled
+status = "normal";
+prompt_sprite = Sprite();
+bullets_sprite = Sprite();
+
+fun display_password_callback(prompt, bullets) {
+  pw_img = Image.Text(prompt, 0.72, 0.72, 0.72);
+  prompt_sprite.SetImage(pw_img);
+  prompt_sprite.SetPosition((screen_w - pw_img.GetWidth()) / 2, sprite_y + first_img.GetHeight() + 18, 20);
+
+  dots = "";
+  for (i = 0; i < bullets; i++) dots += "• ";
+  dot_img = Image.Text(dots, 1.0, 1.0, 1.0);
+  bullets_sprite.SetImage(dot_img);
+  bullets_sprite.SetPosition((screen_w - dot_img.GetWidth()) / 2, sprite_y + first_img.GetHeight() + 44, 20);
+}
+
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+
+fun display_normal_callback() {
+  prompt_sprite.SetOpacity(0);
+  bullets_sprite.SetOpacity(0);
+}
+
+Plymouth.SetDisplayNormalFunction(display_normal_callback);

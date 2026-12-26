@@ -1,0 +1,81 @@
+# OLED Dual-Boot GRUB2 Theme
+# Dynamic percentage layout — scales cleanly on ANY laptop resolution & aspect ratio
+# (1366x768, 1920x1080, 2560x1440, 2880x1800, 3840x2160, 16:9, 16:10, 3:2)
+
+# Global settings
+title-text: ""
+desktop-color: "#000000"
+desktop-image: "background.png"
+desktop-image-scale-method: "stretch"
+desktop-image-h-align: "center"
+desktop-image-v-align: "center"
+terminal-border: "0"
+terminal-left: "8%"
+terminal-top: "12%"
+terminal-width: "84%"
+terminal-height: "76%"
+
+# Subtle top UEFI label
++ label {
+  top = 7%
+  left = 5%
+  width = 20%
+  height = 24
+  text = "UEFI"
+  align = "left"
+  color = "#5c5c5c"
+}
+
+# Subtle top center brand mark
++ label {
+  top = 7%
+  left = 30%
+  width = 40%
+  height = 24
+  text = "DUAL BOOT"
+  align = "center"
+  color = "#666666"
+}
+
+# Dynamic OS selector menu (centered automatically on any laptop screen)
+# Uses open horizon-beam bottom indicator — zero box, zero circle.
++ boot_menu {
+  left = 25%
+  top = 34%
+  width = 50%
+  height = 36%
+  item_color = "#7a7a7a"
+  selected_item_color = "#ffffff"
+  item_height = 68
+  item_padding = 18
+  item_spacing = 18
+  item_icon_space = 24
+  icon_width = 52
+  icon_height = 52
+  selected_item_pixmap_style = "select_*.png"
+  scrollbar = false
+}
+
+# Minimal hairline auto-boot countdown bar
++ progress_bar {
+  id = "__timeout__"
+  left = 38%
+  top = 84%
+  width = 24%
+  height = 2
+  show_text = false
+  fg_color = "#ffffff"
+  bg_color = "#1f1f1f"
+  border_color = "#000000"
+}
+
+# Quiet key hints at bottom
++ label {
+  top = 89%
+  left = 15%
+  width = 70%
+  height = 26
+  text = "↑ ↓  SELECT     ·     ENTER  BOOT     ·     E  EDIT     ·     C  CONSOLE"
+  align = "center"
+  color = "#5a5a5a"
+}

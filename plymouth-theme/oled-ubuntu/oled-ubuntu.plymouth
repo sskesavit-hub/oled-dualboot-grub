@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=OLED Ubuntu
+Description=Minimal pitch-black OLED Ubuntu boot animation with smooth 1-2-3 blink and ghost-echo ripple
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/oled-ubuntu
+ScriptFile=/usr/share/plymouth/themes/oled-ubuntu/oled-ubuntu.script

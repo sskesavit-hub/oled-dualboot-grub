@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Universal OLED Dual-Boot GRUB2 + Plymouth Installer
+# Works dynamically across laptops, resolutions, and Linux distros.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GRUB_SRC="$SCRIPT_DIR/grub-theme/oled-dualboot"
+PLY_SRC="$SCRIPT_DIR/plymouth-theme/oled-ubuntu"
+
+INSTALL_GRUB=1
+INSTALL_PLYMOUTH=1
+TIMEOUT=""
+GFXMODE="auto"
+
+for arg in "$@"; do
+  case "$arg" in
+    --grub-only) INSTALL_PLYMOUTH=0 ;;
+    --plymouth-only) INSTALL_GRUB=0 ;;
+    --no-timeout) TIMEOUT="-1" ;;
+    --timeout=*) TIMEOUT="${arg#*=}" ;;
+    --resolution=*) GFXMODE="${arg#*=}" ;;
+    --help|-h)
+      echo "Usage: sudo ./install.sh [--grub-only] [--plymouth-only] [--no-timeout | --timeout=N] [--resolution=auto|1920x1080]"
+      exit 0
+      ;;
+  esac
+done
+
+# Ask the user for their preferred auto-boot timeout if not passed via flag
+if [[ "$INSTALL_GRUB" -eq 1 && -z "$TIMEOUT" ]]; then
+  if [[ -t 0 ]]; then
+    echo "Select GRUB auto-boot timeout:"
+    echo "  1) Wait for Enter (no timer — GRUB_TIMEOUT=-1) [default]"
+    echo "  2) Auto-boot after 5 seconds"
+    echo "  3) Custom seconds"
+    read -r -p "Choice [1-3]: " CHOICE
+    case "${CHOICE:-1}" in
+      1) TIMEOUT="-1" ;;
+      2) TIMEOUT="5" ;;
+      3)
+        read -r -p "Enter timeout in seconds (e.g. 3, 10): " CUSTOM_T
+        if [[ "$CUSTOM_T" =~ ^[0-9]+$ && "$CUSTOM_T" -gt 0 ]]; then
+          TIMEOUT="$CUSTOM_T"
+        else
+          echo "Invalid number, defaulting to wait for Enter (-1)."
+          TIMEOUT="-1"
+        fi
+        ;;
+      *) TIMEOUT="-1" ;;
+    esac
+  else
+    # Non-interactive default: wait for Enter (no timer)
+    TIMEOUT="-1"
+  fi
+fi
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "Please run with sudo: sudo ./install.sh"
+  exit 1
+fi
+
+# ---- 1. Install GRUB2 Theme ----
+if [[ "$INSTALL_GRUB" -eq 1 ]]; then
+  if [[ -d /boot/grub ]]; then
+    GRUB_ROOT="/boot/grub"
+  elif [[ -d /boot/grub2 ]]; then
+    GRUB_ROOT="/boot/grub2"
+  else
+    echo "Error: Neither /boot/grub nor /boot/grub2 found." >&2
+    exit 1
+  fi
+
+  THEME_DEST="$GRUB_ROOT/themes/oled-dualboot"
+  echo "[1/3] Installing dynamic GRUB2 theme to $THEME_DEST ..."
+  mkdir -p "$THEME_DEST"
+  cp -rf "$GRUB_SRC"/* "$THEME_DEST/"
+
+  # Hide the countdown progress bar cleanly when wait-for-Enter (-1) is selected
+  if [[ "$TIMEOUT" == "-1" ]]; then
+    sed -i '/^+ progress_bar {/,/^}/d' "$THEME_DEST/theme.txt"
+    echo "      Auto-boot timer disabled (waits until you press Enter)."
+  else
+    echo "      Auto-boot timer set to ${TIMEOUT}s."
+  fi
+
+  # Backup /etc/default/grub once with timestamp
+  BACKUP="/etc/default/grub.backup.$(date +%Y%m%d-%H%M%S)"
+  cp /etc/default/grub "$BACKUP"
+  echo "      Backed up /etc/default/grub -> $BACKUP"
+
+  set_grub_var() {
+    local key="$1" val="$2"
+    if grep -qE "^#?${key}=" /etc/default/grub; then
+      sed -i "s|^#\?${key}=.*|${key}=${val}|" /etc/default/grub
+    else
+      echo "${key}=${val}" >> /etc/default/grub
+    fi
+  }
+
+  # Auto-detect native panel resolution if --resolution=auto
+  if [[ "$GFXMODE" == "auto" ]]; then
+    DETECTED="$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null | tr ',' 'x' || true)"
+    if [[ -n "$DETECTED" && "$DETECTED" =~ ^[0-9]+x[0-9]+$ ]]; then
+      GFXMODE="${DETECTED},auto"
+    else
+      GFXMODE="auto"
+    fi
+  fi
+
+  set_grub_var "GRUB_TIMEOUT_STYLE" "menu"
+  set_grub_var "GRUB_TIMEOUT" "$TIMEOUT"
+  set_grub_var "GRUB_GFXMODE" "\"$GFXMODE\""
+  set_grub_var "GRUB_GFXPAYLOAD_LINUX" "keep"
+  set_grub_var "GRUB_THEME" "\"$THEME_DEST/theme.txt\""
+  set_grub_var "GRUB_DISABLE_OS_PROBER" "false"
+
+  echo "[2/3] Regenerating GRUB config ..."
+  if command -v update-grub >/dev/null 2>&1; then
+    update-grub
+  elif command -v grub2-mkconfig >/dev/null 2>&1; then
+    grub2-mkconfig -o "$GRUB_ROOT/grub.cfg"
+  elif command -v grub-mkconfig >/dev/null 2>&1; then
+    grub-mkconfig -o "$GRUB_ROOT/grub.cfg"
+  else
+    echo "Warning: No grub-mkconfig/update-grub command found." >&2
+  fi
+fi
+
+# ---- 2. Install Animated Plymouth Boot Splash ----
+if [[ "$INSTALL_PLYMOUTH" -eq 1 ]] && command -v plymouth-set-default-theme >/dev/null 2>&1; then
+  PLY_DEST="/usr/share/plymouth/themes/oled-ubuntu"
+  echo "[3/3] Installing animated Plymouth boot splash to $PLY_DEST ..."
+  mkdir -p "$PLY_DEST"
+  cp -rf "$PLY_SRC"/* "$PLY_DEST/"
+
+  # Ensure "quiet splash" is present on kernel command line
+  if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub; then
+    if ! grep -q 'splash' /etc/default/grub; then
+      sed -i 's|^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"|GRUB_CMDLINE_LINUX_DEFAULT="\1 splash"|' /etc/default/grub
+    fi
+  fi
+
+  # Register and activate theme (works on Debian/Ubuntu alternatives & Fedora/Arch)
+  if command -v update-alternatives >/dev/null 2>&1; then
+    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \
+      "$PLY_DEST/oled-ubuntu.plymouth" 100
+    update-alternatives --set default.plymouth "$PLY_DEST/oled-ubuntu.plymouth"
+  fi
+  plymouth-set-default-theme oled-ubuntu || true
+
+  if command -v update-initramfs >/dev/null 2>&1; then
+    update-initramfs -u
+  elif command -v dracut >/dev/null 2>&1; then
+    dracut --force
+  elif command -v mkinitcpio >/dev/null 2>&1; then
+    mkinitcpio -P
+  fi
+else
+  echo "[3/3] Skipping Plymouth (not installed or --grub-only set)."
+fi
+
+echo ""
+echo "Done! Reboot to see your custom OLED Dual-Boot screen."
+echo "Note: For instant Windows/Linux detection on every laptop, GRUB_DISABLE_OS_PROBER=false was set."

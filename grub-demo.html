@@ -1,0 +1,1233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OLED Dual-Boot GRUB — Interactive Experience</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --fg: #ffffff;
+      --muted: rgba(255, 255, 255, 0.36);
+      --accent: #ffffff;
+      --accent-glow: rgba(255, 255, 255, 0.055);
+      --accent-border: rgba(255, 255, 255, 0.34);
+      --ubuntu-accent: #e95420;
+      --windows-accent: #00a4ef;
+      --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      background: #000000;
+      overflow: hidden;
+      transition: opacity 0.55s ease;
+    }
+
+    #stage.fading-out {
+      opacity: 0;
+    }
+
+    /* Whisper-tight radial halo following the active OS (keeps OLED black truly black) */
+    #halo {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 390px;
+      height: 390px;
+      margin-left: -195px;
+      margin-top: -195px;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--accent-glow) 0%, rgba(0, 0, 0, 0) 70%);
+      pointer-events: none;
+      transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease, background 0.35s ease;
+    }
+
+    /* Quiet top status corners */
+    .corner {
+      position: fixed;
+      top: 34px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      color: rgba(255, 255, 255, 0.34);
+      text-transform: uppercase;
+      transition: opacity 0.35s ease;
+      z-index: 5;
+    }
+    .corner.left { left: 44px; }
+    .corner.right { right: 44px; letter-spacing: 0.14em; }
+
+    .battery {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .battery-body {
+      width: 22px;
+      height: 11px;
+      border-radius: 2.5px;
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      padding: 1.5px;
+      display: flex;
+    }
+    .battery-fill {
+      width: 82%;
+      height: 100%;
+      border-radius: 1px;
+      background: #ffffff;
+    }
+    .battery-cap {
+      width: 2px;
+      height: 5px;
+      border-radius: 0 1px 1px 0;
+      background: rgba(255, 255, 255, 0.68);
+    }
+
+    /* Top center minimal title */
+    #header {
+      position: fixed;
+      top: 38px;
+      left: 0;
+      right: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.32em;
+      color: rgba(255, 255, 255, 0.38);
+      text-transform: uppercase;
+      transition: opacity 0.35s ease;
+      pointer-events: none;
+    }
+    #header .dot {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: #ffffff;
+    }
+
+    /* OS icons container */
+    #os-row {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .os-item {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 196px;
+      height: 196px;
+      margin-left: -98px;
+      margin-top: -98px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      opacity: 0.3;
+      transition:
+        transform 0.56s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 0.36s ease;
+    }
+
+    .os-item.active {
+      opacity: 1;
+    }
+
+    .os-item.hidden-exit {
+      opacity: 0 !important;
+      pointer-events: none;
+    }
+
+    .os-item svg,
+    .os-item img.os-png {
+      width: 184px;
+      height: 184px;
+      display: block;
+      overflow: visible;
+    }
+
+    .os-item img.os-png {
+      width: 138px;
+      height: 138px;
+      object-fit: contain;
+      transition: filter 0.3s ease;
+    }
+
+    .divider {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 1px;
+      height: 88px;
+      margin-left: -0.5px;
+      margin-top: -44px;
+      background: linear-gradient(180deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.16) 50%, rgba(255,255,255,0) 100%);
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+
+    /* Open horizon beam selector (zero box, zero circle) */
+    #beam {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 148px;
+      height: 36px;
+      margin-left: -74px;
+      margin-top: 118px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease;
+    }
+    #beam .beam-bloom {
+      position: absolute;
+      left: 50%;
+      bottom: 18px;
+      width: 150px;
+      height: 44px;
+      margin-left: -75px;
+      border-radius: 50%;
+      background: radial-gradient(ellipse at bottom, rgba(255, 255, 255, 0.09) 0%, rgba(0, 0, 0, 0) 72%);
+      transition: background 0.3s ease;
+    }
+    #beam .beam-line {
+      position: relative;
+      width: 148px;
+      height: 1px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, transparent 0%, var(--accent-border) 28%, var(--accent) 50%, var(--accent-border) 72%, transparent 100%);
+    }
+    #beam .beam-core {
+      position: absolute;
+      width: 52px;
+      height: 2.5px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 7px rgba(255, 255, 255, 0.45);
+      transition: transform 0.25s ease, background 0.3s ease, box-shadow 0.3s ease;
+    }
+    #beam.stretching .beam-core {
+      transform: scaleX(2.05);
+    }
+
+    /* Clean single-line OS label below beam (no small sublabels!) */
+    #os-label {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 300px;
+      margin-left: -150px;
+      margin-top: 162px;
+      text-align: center;
+      font-size: 22px;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      color: #ffffff;
+      pointer-events: none;
+      transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease;
+    }
+
+    /* Ghost-echo silhouette ripples on boot confirm */
+    #echo-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .echo-copy {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 184px;
+      height: 184px;
+      margin-left: -92px;
+      margin-top: -92px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .echo-copy svg,
+    .echo-copy img {
+      width: 184px;
+      height: 184px;
+      object-fit: contain;
+    }
+    @keyframes echoRipple1 {
+      0% { transform: scale(1.04); opacity: 0; }
+      18% { opacity: 0.24; }
+      100% { transform: scale(1.58); opacity: 0; }
+    }
+    @keyframes echoRipple2 {
+      0% { transform: scale(1.04); opacity: 0; }
+      18% { opacity: 0.13; }
+      100% { transform: scale(1.92); opacity: 0; }
+    }
+
+    /* Kinetic wordmark settle on boot (replaces boring loading bar) */
+    #boot-wordmark {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      margin-top: 146px;
+      text-align: center;
+      font-size: 27px;
+      font-weight: 500;
+      color: #ffffff;
+      opacity: 0;
+      letter-spacing: 0.44em;
+      margin-right: -0.44em;
+      transform: translateY(16px);
+      pointer-events: none;
+    }
+    #boot-wordmark.reveal {
+      opacity: 0.94;
+      letter-spacing: 0.04em;
+      margin-right: -0.04em;
+      transform: translateY(0);
+      transition:
+        opacity 0.65s cubic-bezier(0.16, 1, 0.3, 1),
+        letter-spacing 0.92s cubic-bezier(0.16, 1, 0.3, 1),
+        margin-right 0.92s cubic-bezier(0.16, 1, 0.3, 1),
+        transform 0.85s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Bottom countdown + key hints */
+    #footer {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 42px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+      transition: opacity 0.3s ease;
+    }
+
+    .countdown-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .countdown-track {
+      width: 220px;
+      height: 1.5px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+    .countdown-fill {
+      width: 100%;
+      height: 100%;
+      background: #ffffff;
+      transform-origin: left center;
+    }
+    .countdown-text {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.2em;
+      color: rgba(255, 255, 255, 0.4);
+      text-transform: uppercase;
+    }
+
+    .key-hints {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .hint {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      opacity: 0.42;
+      transition: opacity 0.18s ease;
+      cursor: pointer;
+    }
+    .hint:hover,
+    .hint.flash {
+      opacity: 1;
+    }
+    .keycap {
+      min-width: 26px;
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      background: rgba(255, 255, 255, 0.04);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+    }
+    .hint.flash .keycap {
+      background: #ffffff;
+      color: #000000;
+      border-color: #ffffff;
+      transform: scale(0.93);
+    }
+    .hint-label {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #ffffff;
+    }
+
+    /* Subtle interactive demo bar (bottom-right, quiet until hovered) */
+    #demo-controls {
+      position: fixed;
+      right: 28px;
+      bottom: 24px;
+      display: flex;
+      gap: 8px;
+      opacity: 0.28;
+      transition: opacity 0.25s ease;
+      z-index: 20;
+    }
+    #demo-controls:hover {
+      opacity: 1;
+    }
+    .pill-btn {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    .pill-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.5);
+    }
+
+    /* Authentic GRUB Editor / Console modal overlays */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.96);
+      display: none;
+      flex-direction: column;
+      padding: 60px 8vw;
+      font-family: var(--font-mono);
+      z-index: 40;
+    }
+    .overlay.open {
+      display: flex;
+    }
+    .overlay-title {
+      font-size: 12px;
+      letter-spacing: 0.24em;
+      color: rgba(255, 255, 255, 0.5);
+      text-transform: uppercase;
+      margin-bottom: 18px;
+    }
+    .editor-box {
+      flex: 1;
+      background: #060606;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 10px;
+      padding: 20px;
+      color: #e6e6e6;
+      font-family: var(--font-mono);
+      font-size: 14px;
+      line-height: 1.7;
+      resize: none;
+      outline: none;
+    }
+    .overlay-foot {
+      margin-top: 16px;
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      color: rgba(255, 255, 255, 0.42);
+    }
+    #console-out {
+      flex: 1;
+      overflow-y: auto;
+      font-size: 14px;
+      line-height: 1.7;
+      color: rgba(255, 255, 255, 0.82);
+      white-space: pre-wrap;
+    }
+    .console-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      font-size: 14px;
+    }
+    #console-in {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 14px;
+    }
+
+    /* Post-boot restart prompt */
+    #restart-prompt {
+      position: fixed;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: #000000;
+      z-index: 50;
+      font-family: var(--font-mono);
+      text-align: center;
+    }
+    #restart-prompt.open {
+      display: flex;
+    }
+    #restart-prompt .booted-title {
+      font-family: var(--font-sans);
+      font-size: 18px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.85);
+    }
+    #restart-prompt .booted-sub {
+      font-size: 11px;
+      letter-spacing: 0.2em;
+      color: rgba(255, 255, 255, 0.42);
+      text-transform: uppercase;
+    }
+    .hidden {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="halo"></div>
+
+    <div class="corner left" id="corner-left">UEFI</div>
+    <div id="header"><span class="dot"></span><span>GRUB BOOTLOADER</span></div>
+    <div class="corner right" id="corner-right">
+      <span id="live-clock">22:40</span>
+      <div class="battery">
+        <div class="battery-body"><div class="battery-fill"></div></div>
+        <div class="battery-cap"></div>
+      </div>
+    </div>
+
+    <div id="echo-layer"></div>
+    <div id="os-row"></div>
+    <div id="beam">
+      <div class="beam-bloom"></div>
+      <div class="beam-line"></div>
+      <div class="beam-core"></div>
+    </div>
+    <div id="os-label"></div>
+    <div id="boot-wordmark"></div>
+
+    <div id="footer">
+      <div class="countdown-wrap">
+        <div class="countdown-track"><div class="countdown-fill" id="cd-fill"></div></div>
+        <div class="countdown-text" id="cd-text">AUTO-BOOT IN 5S</div>
+      </div>
+      <div class="key-hints">
+        <div class="hint" id="hint-prev"><span class="keycap">←</span><span class="hint-label">prev</span></div>
+        <div class="hint" id="hint-next"><span class="keycap">→</span><span class="hint-label">next</span></div>
+        <div class="hint" id="hint-boot"><span class="keycap">ENTER</span><span class="hint-label">boot</span></div>
+        <div class="hint" id="hint-edit"><span class="keycap">E</span><span class="hint-label">edit</span></div>
+        <div class="hint" id="hint-console"><span class="keycap">C</span><span class="hint-label">console</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quiet interactive test toggles -->
+  <div id="demo-controls">
+    <button class="pill-btn" id="btn-timer" title="Shortcut: T">Timer: Off</button>
+    <button class="pill-btn" id="btn-mode" title="Shortcut: M">Color: Mono</button>
+    <button class="pill-btn" id="btn-preset" title="Shortcut: Tab">Preset: Dual</button>
+    <button class="pill-btn" id="btn-fs" title="Fullscreen">Fullscreen</button>
+  </div>
+
+  <!-- GRUB Entry Editor -->
+  <div class="overlay" id="editor-overlay">
+    <div class="overlay-title" id="editor-title">GRUB ENTRY EDITOR</div>
+    <textarea class="editor-box" id="editor-text" spellcheck="false"></textarea>
+    <div class="overlay-foot">CTRL+X / F10 TO BOOT &nbsp;·&nbsp; ESC TO RETURN</div>
+  </div>
+
+  <!-- GRUB Command Console -->
+  <div class="overlay" id="console-overlay">
+    <div class="overlay-title">MINIMAL BASH-LIKE LINE EDITING — GRUB CONSOLE</div>
+    <div id="console-out">Type 'help' for available sample commands, or 'exit' to return.</div>
+    <div class="console-row">
+      <span>grub&gt;</span>
+      <input id="console-in" autocomplete="off" spellcheck="false" />
+    </div>
+  </div>
+
+  <!-- Post-boot handoff screen -->
+  <div id="restart-prompt">
+    <div class="booted-title" id="booted-msg">Handed off to Ubuntu</div>
+    <div class="booted-sub">Press R or click anywhere to return to GRUB</div>
+  </div>
+
+  <script>
+    // ---- Presets showing dual-boot (Ubuntu + Windows 11) and all distinct distro icons ----
+    const PRESETS = [
+      {
+        name: "Dual",
+        items: [
+          { id: "ubuntu", label: "Ubuntu", color: "#e95420", cmd: "linux /boot/vmlinuz root=UUID=<auto> ro quiet splash\ninitrd /boot/initrd.img" },
+          { id: "windows", label: "Windows 11", color: "#00a4ef", cmd: "insmod chain\nchainloader /EFI/Microsoft/Boot/bootmgfw.efi" },
+        ],
+      },
+      {
+        name: "Triple",
+        items: [
+          { id: "ubuntu", label: "Ubuntu", color: "#e95420", cmd: "linux /boot/vmlinuz root=UUID=<auto> ro quiet splash\ninitrd /boot/initrd.img" },
+          { id: "arch", label: "Arch Linux", color: "#1793d1", icon: "grub-theme/oled-dualboot/icons/arch.png", cmd: "linux /vmlinuz-linux root=UUID=<auto> rw quiet\ninitrd /initramfs-linux.img" },
+          { id: "windows", label: "Windows 11", color: "#00a4ef", cmd: "insmod chain\nchainloader /EFI/Microsoft/Boot/bootmgfw.efi" },
+        ],
+      },
+      {
+        name: "All Icons",
+        items: [
+          { id: "ubuntu", label: "Ubuntu", color: "#e95420", cmd: "linux /boot/vmlinuz ro quiet splash" },
+          { id: "windows", label: "Windows 11", color: "#00a4ef", cmd: "chainloader /EFI/Microsoft/Boot/bootmgfw.efi" },
+          { id: "arch", label: "Arch", color: "#1793d1", icon: "grub-theme/oled-dualboot/icons/arch.png", cmd: "linux /vmlinuz-linux rw quiet" },
+          { id: "fedora", label: "Fedora", color: "#51a2da", icon: "grub-theme/oled-dualboot/icons/fedora.png", cmd: "linux /vmlinuz rhgb quiet" },
+          { id: "debian", label: "Debian", color: "#d70a53", icon: "grub-theme/oled-dualboot/icons/debian.png", cmd: "linux /vmlinuz ro quiet" },
+          { id: "linuxmint", label: "Linux Mint", color: "#87cf3e", icon: "grub-theme/oled-dualboot/icons/linuxmint.png", cmd: "linux /vmlinuz ro quiet splash" },
+          { id: "pop", label: "Pop!_OS", color: "#48b9c7", icon: "grub-theme/oled-dualboot/icons/pop.png", cmd: "linux /vmlinuz ro quiet splash" },
+          { id: "manjaro", label: "Manjaro", color: "#35bf5c", icon: "grub-theme/oled-dualboot/icons/manjaro.png", cmd: "linux /vmlinuz rw quiet" },
+          { id: "zorin", label: "Zorin OS", color: "#15a6f0", icon: "grub-theme/oled-dualboot/icons/zorin.png", cmd: "linux /vmlinuz ro quiet splash" },
+          { id: "opensuse", label: "openSUSE", color: "#73ba25", icon: "grub-theme/oled-dualboot/icons/opensuse.png", cmd: "linux /vmlinuz splash=silent quiet" },
+          { id: "kali", label: "Kali Linux", color: "#367bf0", icon: "grub-theme/oled-dualboot/icons/kali.png", cmd: "linux /vmlinuz ro quiet" },
+          { id: "efi", label: "UEFI Firmware", color: "#cccccc", icon: "grub-theme/oled-dualboot/icons/efi.png", cmd: "fwsetup" },
+          { id: "restart", label: "Restart", color: "#cccccc", icon: "grub-theme/oled-dualboot/icons/restart.png", cmd: "reboot" },
+          { id: "shutdown", label: "Power Off", color: "#cccccc", icon: "grub-theme/oled-dualboot/icons/shutdown.png", cmd: "halt" },
+        ],
+      },
+    ];
+
+    // ---- Crisp inline SVGs for per-segment blink on Ubuntu (1-2-3) & Windows 11 (1-2-3-4) ----
+    function ubuntuSvg(maskId) {
+      return `
+        <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <mask id="${maskId}">
+              <rect width="200" height="200" fill="white" />
+              <circle cx="26" cy="100" r="26" fill="black" />
+              <circle cx="137" cy="35.914" r="26" fill="black" />
+              <circle cx="137" cy="164.086" r="26" fill="black" />
+            </mask>
+          </defs>
+          <g mask="url(#${maskId})">
+            <g class="seg" data-seg="0" transform="translate(100,100) scale(1) translate(-100,-100)">
+              <path d="M 68.259 143.687 A 54 54 0 0 1 68.259 56.313" fill="none" stroke="#fff" stroke-width="23.5" />
+            </g>
+            <g class="seg" data-seg="1" transform="translate(100,100) scale(1) translate(-100,-100)">
+              <path d="M 78.037 50.67 A 54 54 0 0 1 153.704 94.356" fill="none" stroke="#fff" stroke-width="23.5" />
+            </g>
+            <g class="seg" data-seg="2" transform="translate(100,100) scale(1) translate(-100,-100)">
+              <path d="M 153.704 105.644 A 54 54 0 0 1 78.037 149.33" fill="none" stroke="#fff" stroke-width="23.5" />
+            </g>
+          </g>
+          <circle class="seg-head" data-seg="0" cx="26" cy="100" r="17.5" fill="#fff" />
+          <circle class="seg-head" data-seg="1" cx="137" cy="35.914" r="17.5" fill="#fff" />
+          <circle class="seg-head" data-seg="2" cx="137" cy="164.086" r="17.5" fill="#fff" />
+        </svg>`;
+    }
+
+    function windowsSvg() {
+      return `
+        <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+          <g class="pane" data-seg="0" data-ox="62" data-oy="62"><rect x="29" y="29" width="66" height="66" rx="0.5" fill="#fff" /></g>
+          <g class="pane" data-seg="1" data-ox="138" data-oy="62"><rect x="105" y="29" width="66" height="66" rx="0.5" fill="#fff" /></g>
+          <g class="pane" data-seg="2" data-ox="138" data-oy="138"><rect x="105" y="105" width="66" height="66" rx="0.5" fill="#fff" /></g>
+          <g class="pane" data-seg="3" data-ox="62" data-oy="138"><rect x="29" y="105" width="66" height="66" rx="0.5" fill="#fff" /></g>
+        </svg>`;
+    }
+
+    // ---- State ----
+    let presetIdx = 0;
+    let selectedIdx = 0;
+    let colorMode = false;
+    let booting = false;
+    let paused = false;
+    let timerEnabled = false; // Default: no auto-boot timer (waits for Enter)
+    let cdRemaining = 5.0;
+    const CD_TOTAL = 5.0;
+    let lastTick = performance.now();
+    let blinkTimers = [];
+    let activeBlinkRaf = null;
+    let spacingPx = 380;
+
+    const stage = document.getElementById("stage");
+    const halo = document.getElementById("halo");
+    const osRow = document.getElementById("os-row");
+    const beam = document.getElementById("beam");
+    const osLabel = document.getElementById("os-label");
+    const bootWordmark = document.getElementById("boot-wordmark");
+    const echoLayer = document.getElementById("echo-layer");
+    const cdWrap = document.querySelector(".countdown-wrap");
+    const cdFill = document.getElementById("cd-fill");
+    const cdText = document.getElementById("cd-text");
+    const btnTimer = document.getElementById("btn-timer");
+
+    function syncTimerUi() {
+      cdWrap.style.display = timerEnabled ? "flex" : "none";
+      btnTimer.textContent = timerEnabled ? `Timer: ${CD_TOTAL}s` : "Timer: Off";
+      if (timerEnabled) {
+        cdRemaining = CD_TOTAL;
+        cdFill.style.transform = "scaleX(1)";
+        cdText.textContent = `AUTO-BOOT IN ${CD_TOTAL}S`;
+      }
+    }
+    const footer = document.getElementById("footer");
+    const header = document.getElementById("header");
+    const cornerLeft = document.getElementById("corner-left");
+    const cornerRight = document.getElementById("corner-right");
+    const restartPrompt = document.getElementById("restart-prompt");
+    const bootedMsg = document.getElementById("booted-msg");
+    const editorOverlay = document.getElementById("editor-overlay");
+    const editorText = document.getElementById("editor-text");
+    const editorTitle = document.getElementById("editor-title");
+    const consoleOverlay = document.getElementById("console-overlay");
+    const consoleOut = document.getElementById("console-out");
+    const consoleIn = document.getElementById("console-in");
+
+    // Live laptop clock
+    function updateClock() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      document.getElementById("live-clock").textContent = `${hh}:${mm}`;
+    }
+    updateClock();
+    setInterval(updateClock, 15000);
+
+    function currentPreset() {
+      return PRESETS[presetIdx];
+    }
+
+    function accentFor(item) {
+      return colorMode ? item.color : "#ffffff";
+    }
+
+    function hexToRgba(hex, a) {
+      const c = hex.replace("#", "");
+      const n = parseInt(c, 16);
+      return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+    }
+
+    function computeOffsetX(idx, count) {
+      if (count === 2) {
+        return idx === 0 ? -195 : 195;
+      }
+      if (count === 3) {
+        return (idx - 1) * 280;
+      }
+      // Smooth carousel centered on selected item for All Icons preset
+      return (idx - selectedIdx) * 255;
+    }
+
+    function renderPreset() {
+      const preset = currentPreset();
+      selectedIdx = 0;
+      booting = false;
+      stage.classList.remove("fading-out");
+      restartPrompt.classList.remove("open");
+      echoLayer.innerHTML = "";
+      bootWordmark.classList.remove("reveal");
+      bootWordmark.textContent = "";
+      footer.classList.remove("hidden");
+      header.classList.remove("hidden");
+      cornerLeft.classList.remove("hidden");
+      cornerRight.classList.remove("hidden");
+      beam.classList.remove("hidden");
+      osLabel.classList.remove("hidden");
+      osRow.innerHTML = "";
+
+      if (preset.items.length === 2) {
+        const div = document.createElement("div");
+        div.className = "divider";
+        div.id = "mid-divider";
+        osRow.appendChild(div);
+      }
+
+      preset.items.forEach((item, i) => {
+        const el = document.createElement("div");
+        el.className = "os-item" + (i === selectedIdx ? " active" : "");
+        el.dataset.idx = i;
+        if (item.id === "ubuntu") {
+          el.innerHTML = ubuntuSvg(`ubu-mask-${i}`);
+        } else if (item.id === "windows") {
+          el.innerHTML = windowsSvg();
+        } else {
+          el.innerHTML = `<img class="os-png" src="${item.icon}" alt="${item.label}" draggable="false" />`;
+        }
+        el.addEventListener("click", () => {
+          if (booting) return;
+          if (i === selectedIdx) {
+            triggerBoot();
+          } else {
+            selectIndex(i, true);
+          }
+        });
+        osRow.appendChild(el);
+      });
+
+      document.getElementById("btn-preset").textContent = `Preset: ${preset.name}`;
+      applyPositions(false);
+      syncTimerUi();
+    }
+
+    function applyPositions(animateStretch = false) {
+      const preset = currentPreset();
+      const count = preset.items.length;
+      const nodes = osRow.querySelectorAll(".os-item");
+      nodes.forEach((node) => {
+        const i = Number(node.dataset.idx);
+        const isActive = i === selectedIdx;
+        const x = computeOffsetX(i, count);
+        const liftY = isActive ? -7 : 5;
+        const scale = isActive ? 1.05 : 0.9;
+        node.classList.toggle("active", isActive);
+        node.style.transform = `translate(${x}px, ${liftY}px) scale(${scale})`;
+        // Keep distant carousel items softly faded
+        if (count > 3) {
+          const dist = Math.abs(i - selectedIdx);
+          node.style.opacity = isActive ? "1" : dist === 1 ? "0.3" : dist === 2 ? "0.1" : "0";
+          node.style.pointerEvents = dist <= 2 ? "auto" : "none";
+        } else {
+          node.style.opacity = isActive ? "1" : "0.3";
+          node.style.pointerEvents = "auto";
+        }
+      });
+
+      const activeItem = preset.items[selectedIdx];
+      const activeX = computeOffsetX(selectedIdx, count);
+      const accent = accentFor(activeItem);
+      document.documentElement.style.setProperty("--accent", accent);
+      document.documentElement.style.setProperty("--accent-glow", hexToRgba(accent, colorMode ? 0.12 : 0.052));
+      document.documentElement.style.setProperty("--accent-border", hexToRgba(accent, colorMode ? 0.56 : 0.34));
+
+      beam.querySelector(".beam-core").style.boxShadow = `0 0 7px ${hexToRgba(accent, 0.52)}`;
+      beam.querySelector(".beam-bloom").style.background = `radial-gradient(ellipse at bottom, ${hexToRgba(accent, 0.12)} 0%, rgba(0,0,0,0) 72%)`;
+
+      beam.style.transform = `translateX(${activeX}px)`;
+      halo.style.transform = `translateX(${activeX}px)`;
+      osLabel.style.transform = `translateX(${activeX}px)`;
+      osLabel.textContent = activeItem.label;
+
+      if (animateStretch) {
+        beam.classList.add("stretching");
+        setTimeout(() => beam.classList.remove("stretching"), 240);
+      }
+    }
+
+    function cancelBlink() {
+      if (activeBlinkRaf) cancelAnimationFrame(activeBlinkRaf);
+      activeBlinkRaf = null;
+      osRow.querySelectorAll(".seg, .seg-head, .pane").forEach((el) => {
+        el.style.opacity = "1";
+        el.style.filter = "";
+        if (el.classList.contains("pane")) {
+          el.removeAttribute("transform");
+        }
+        if (el.classList.contains("seg")) {
+          el.setAttribute("transform", "translate(100,100) scale(1) translate(-100,-100)");
+        }
+        if (el.classList.contains("seg-head")) {
+          el.setAttribute("r", "17.5");
+        }
+      });
+      osRow.querySelectorAll("img.os-png").forEach((img) => {
+        img.style.opacity = "1";
+        img.style.filter = "";
+      });
+    }
+
+    // Silky raised-cosine single sequential blink pass (matches Remotion motion curve 1:1)
+    function runSequentialBlink(itemIndex) {
+      cancelBlink();
+      const item = currentPreset().items[itemIndex];
+      const node = osRow.querySelector(`.os-item[data-idx="${itemIndex}"]`);
+      if (!node) return;
+      const accent = accentFor(item);
+      const t0 = performance.now();
+
+      if (item.id === "ubuntu" || item.id === "windows") {
+        const count = item.id === "ubuntu" ? 3 : 4;
+        const stepMs = item.id === "ubuntu" ? 160 : 140;
+        const pulseMs = item.id === "ubuntu" ? 440 : 400;
+        const totalMs = (count - 1) * stepMs + pulseMs;
+
+        function tick(now) {
+          const elapsed = now - t0;
+          for (let i = 0; i < count; i++) {
+            const u = (elapsed - i * stepMs) / pulseMs;
+            let o = 1, g = 0, s = 1;
+            if (u >= 0 && u <= 1) {
+              const isDip = u <= 0.58;
+              const dip = 0.5 - 0.5 * Math.cos(Math.min(1, u / 0.58) * Math.PI * 2);
+              o = isDip ? 1 - 0.68 * dip : 1;
+              const gWave = u >= 0.22 ? Math.sin(((u - 0.22) / 0.78) * Math.PI) : 0;
+              g = Math.pow(Math.max(0, gWave), 1.4) * 0.78;
+              s = 1 - 0.04 * (isDip ? dip : 0) + 0.03 * g;
+            }
+            const filter = g > 0.03
+              ? `drop-shadow(0 0 ${(g * 5.5).toFixed(1)}px ${accent}) drop-shadow(0 0 ${(g * 12).toFixed(1)}px ${hexToRgba(accent, 0.7)})`
+              : "";
+            if (item.id === "ubuntu") {
+              const seg = node.querySelector(`.seg[data-seg="${i}"]`);
+              const head = node.querySelector(`.seg-head[data-seg="${i}"]`);
+              if (seg) {
+                seg.style.opacity = o.toFixed(3);
+                seg.style.filter = filter;
+                seg.setAttribute("transform", `translate(100,100) scale(${s.toFixed(4)}) translate(-100,-100)`);
+              }
+              if (head) {
+                head.style.opacity = o.toFixed(3);
+                head.style.filter = filter;
+                head.setAttribute("r", (17.5 * s).toFixed(2));
+              }
+            } else {
+              const pane = node.querySelector(`.pane[data-seg="${i}"]`);
+              if (pane) {
+                const ox = Number(pane.dataset.ox), oy = Number(pane.dataset.oy);
+                pane.style.opacity = o.toFixed(3);
+                pane.style.filter = filter;
+                pane.setAttribute("transform", `translate(${ox},${oy}) scale(${s.toFixed(4)}) translate(${-ox},${-oy})`);
+              }
+            }
+          }
+          if (elapsed < totalMs) {
+            activeBlinkRaf = requestAnimationFrame(tick);
+          } else {
+            activeBlinkRaf = null;
+          }
+        }
+        activeBlinkRaf = requestAnimationFrame(tick);
+      } else {
+        // Gentle single pulse for other distro PNG icons
+        const img = node.querySelector("img.os-png");
+        if (!img) return;
+        const pulseMs = 460;
+        function tick(now) {
+          const u = (now - t0) / pulseMs;
+          if (u <= 1) {
+            const isDip = u <= 0.55;
+            const dip = 0.5 - 0.5 * Math.cos(Math.min(1, u / 0.55) * Math.PI * 2);
+            const o = isDip ? 1 - 0.62 * dip : 1;
+            const gWave = u >= 0.2 ? Math.sin(((u - 0.2) / 0.8) * Math.PI) : 0;
+            const g = Math.pow(Math.max(0, gWave), 1.4) * 0.72;
+            img.style.opacity = o.toFixed(3);
+            img.style.filter = g > 0.03 ? `drop-shadow(0 0 ${(g * 10).toFixed(1)}px ${accent})` : "";
+            activeBlinkRaf = requestAnimationFrame(tick);
+          } else {
+            img.style.opacity = "1";
+            img.style.filter = "";
+            activeBlinkRaf = null;
+          }
+        }
+        activeBlinkRaf = requestAnimationFrame(tick);
+      }
+    }
+
+    function flashHint(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.add("flash");
+      setTimeout(() => el.classList.remove("flash"), 190);
+    }
+
+    function selectIndex(idx, flash = false) {
+      const preset = currentPreset();
+      const count = preset.items.length;
+      const nextIdx = (idx + count) % count;
+      if (nextIdx === selectedIdx) return;
+      if (flash) {
+        flashHint(nextIdx > selectedIdx ? "hint-next" : "hint-prev");
+      }
+      cancelBlink();
+      selectedIdx = nextIdx;
+      cdRemaining = CD_TOTAL;
+      applyPositions(true);
+
+      // Fire ONE blink strictly after the slide finishes settling onto the icon
+      clearTimeout(window.__landBlinkTimer);
+      window.__landBlinkTimer = setTimeout(() => {
+        if (!booting && !paused) {
+          runSequentialBlink(selectedIdx);
+        }
+      }, 360);
+    }
+
+    function triggerBoot() {
+      if (booting) return;
+      booting = true;
+      paused = true;
+      clearTimeout(window.__landBlinkTimer);
+      cancelBlink();
+      flashHint("hint-boot");
+
+      const item = currentPreset().items[selectedIdx];
+      const accent = accentFor(item);
+
+      // Fade out chrome & other icons
+      footer.classList.add("hidden");
+      header.classList.add("hidden");
+      cornerLeft.classList.add("hidden");
+      cornerRight.classList.add("hidden");
+      beam.classList.add("hidden");
+      osLabel.classList.add("hidden");
+      const midDiv = document.getElementById("mid-divider");
+      if (midDiv) midDiv.style.opacity = "0";
+
+      const nodes = osRow.querySelectorAll(".os-item");
+      nodes.forEach((node) => {
+        const i = Number(node.dataset.idx);
+        if (i === selectedIdx) {
+          node.style.transform = `translate(0px, 0px) scale(1.1)`;
+          node.style.opacity = "1";
+        } else {
+          const dir = i < selectedIdx ? -1 : 1;
+          node.style.transform = `translate(${computeOffsetX(i, currentPreset().items.length) + dir * 48}px, 5px) scale(0.88)`;
+          node.classList.add("hidden-exit");
+        }
+      });
+      halo.style.transform = `translateX(0px)`;
+
+      // Once centered: run single smooth blink + twin ghost-echo ripples + kinetic wordmark settle
+      setTimeout(() => {
+        runSequentialBlink(selectedIdx);
+
+        // Two ghost-echo silhouette ripples radiating from dead center
+        echoLayer.innerHTML = "";
+        ["echoRipple1 0.85s cubic-bezier(0.16,1,0.3,1) 0.24s forwards", "echoRipple2 0.9s cubic-bezier(0.16,1,0.3,1) 0.44s forwards"].forEach((anim, idx) => {
+          const copy = document.createElement("div");
+          copy.className = "echo-copy";
+          if (item.id === "ubuntu") {
+            copy.innerHTML = ubuntuSvg(`echo-mask-${idx}`);
+          } else if (item.id === "windows") {
+            copy.innerHTML = windowsSvg();
+          } else {
+            copy.innerHTML = `<img src="${item.icon}" alt="" />`;
+          }
+          if (colorMode) {
+            copy.querySelectorAll("path, circle, rect").forEach((s) => {
+              if (s.getAttribute("fill") === "#fff") s.setAttribute("fill", accent);
+              if (s.getAttribute("stroke") === "#fff") s.setAttribute("stroke", accent);
+            });
+          }
+          copy.style.animation = anim;
+          echoLayer.appendChild(copy);
+        });
+
+        // Kinetic wide-tracked wordmark settle (zero loading bar)
+        bootWordmark.textContent = item.label;
+        requestAnimationFrame(() => bootWordmark.classList.add("reveal"));
+
+        // Clean fade to black -> post-boot restart prompt
+        setTimeout(() => {
+          stage.classList.add("fading-out");
+          setTimeout(() => {
+            bootedMsg.textContent = `Handed off to ${item.label}`;
+            restartPrompt.classList.add("open");
+          }, 560);
+        }, 1680);
+      }, 620);
+    }
+
+    function openEditor() {
+      paused = true;
+      flashHint("hint-edit");
+      const item = currentPreset().items[selectedIdx];
+      editorTitle.textContent = `EDITING ENTRY — ${item.label.toUpperCase()}`;
+      editorText.value = `setparams '${item.label}'\n\n${item.cmd}`;
+      editorOverlay.classList.add("open");
+      editorText.focus();
+    }
+
+    function openConsole() {
+      paused = true;
+      flashHint("hint-console");
+      consoleOverlay.classList.add("open");
+      consoleIn.focus();
+    }
+
+    function closeOverlays() {
+      editorOverlay.classList.remove("open");
+      consoleOverlay.classList.remove("open");
+      paused = false;
+      lastTick = performance.now();
+    }
+
+    consoleIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const val = consoleIn.value.trim();
+        consoleOut.textContent += `\ngrub> ${val}`;
+        if (val === "help") {
+          consoleOut.textContent += "\nAvailable sample commands: help, ls, uname, reboot, exit";
+        } else if (val === "ls") {
+          consoleOut.textContent += "\n(hd0) (hd0,gpt1) (hd0,gpt2) (hd0,gpt5)";
+        } else if (val === "uname") {
+          consoleOut.textContent += "\nGNU GRUB 2.12 — OLED Dual-Boot Theme Preview";
+        } else if (val === "reboot") {
+          closeOverlays();
+          renderPreset();
+        } else if (val === "exit" || val === "normal") {
+          closeOverlays();
+        } else if (val) {
+          consoleOut.textContent += `\nerror: unknown command '${val}'.`;
+        }
+        consoleIn.value = "";
+        consoleOut.scrollTop = consoleOut.scrollHeight;
+      }
+    });
+
+    // Keyboard navigation
+    window.addEventListener("keydown", (e) => {
+      if (consoleOverlay.classList.contains("open")) {
+        if (e.key === "Escape") closeOverlays();
+        return;
+      }
+      if (editorOverlay.classList.contains("open")) {
+        if (e.key === "Escape") closeOverlays();
+        if (e.key === "F10" || (e.ctrlKey && e.key.toLowerCase() === "x")) {
+          e.preventDefault();
+          closeOverlays();
+          triggerBoot();
+        }
+        return;
+      }
+      if (restartPrompt.classList.contains("open")) {
+        if (e.key.toLowerCase() === "r" || e.key === "Escape" || e.key === "Enter" || e.key === " ") {
+          paused = false;
+          renderPreset();
+        }
+        return;
+      }
+      if (booting) return;
+
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        selectIndex(selectedIdx + 1, true);
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        selectIndex(selectedIdx - 1, true);
+      } else if (e.key === "Enter") {
+        triggerBoot();
+      } else if (e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        openEditor();
+      } else if (e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        openConsole();
+      } else if (e.key.toLowerCase() === "m") {
+        colorMode = !colorMode;
+        document.getElementById("btn-mode").textContent = `Color: ${colorMode ? "OS Accent" : "Mono"}`;
+        applyPositions(false);
+      } else if (e.key.toLowerCase() === "t") {
+        timerEnabled = !timerEnabled;
+        syncTimerUi();
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        presetIdx = (presetIdx + 1) % PRESETS.length;
+        renderPreset();
+      }
+    });
+
+    // Clickable hints & controls
+    document.getElementById("hint-prev").onclick = () => !booting && selectIndex(selectedIdx - 1, true);
+    document.getElementById("hint-next").onclick = () => !booting && selectIndex(selectedIdx + 1, true);
+    document.getElementById("hint-boot").onclick = () => !booting && triggerBoot();
+    document.getElementById("hint-edit").onclick = () => !booting && openEditor();
+    document.getElementById("hint-console").onclick = () => !booting && openConsole();
+    restartPrompt.onclick = () => { paused = false; renderPreset(); };
+
+    btnTimer.onclick = () => {
+      timerEnabled = !timerEnabled;
+      syncTimerUi();
+    };
+    document.getElementById("btn-mode").onclick = () => {
+      colorMode = !colorMode;
+      document.getElementById("btn-mode").textContent = `Color: ${colorMode ? "OS Accent" : "Mono"}`;
+      applyPositions(false);
+    };
+    document.getElementById("btn-preset").onclick = () => {
+      presetIdx = (presetIdx + 1) % PRESETS.length;
+      renderPreset();
+    };
+    document.getElementById("btn-fs").onclick = () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.();
+      } else {
+        document.exitFullscreen?.();
+      }
+    };
+
+    // Auto-boot countdown loop (active only when user enables the timer option)
+    function loop(now) {
+      const dt = Math.min(0.1, (now - lastTick) / 1000);
+      lastTick = now;
+      if (timerEnabled && !booting && !paused) {
+        cdRemaining -= dt;
+        if (cdRemaining <= 0) {
+          cdRemaining = 0;
+          triggerBoot();
+        }
+        cdFill.style.transform = `scaleX(${Math.max(0, cdRemaining / CD_TOTAL)})`;
+        cdText.textContent = `AUTO-BOOT IN ${Math.max(1, Math.ceil(cdRemaining))}S`;
+      }
+      requestAnimationFrame(loop);
+    }
+
+    renderPreset();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
