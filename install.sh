@@ -26,6 +26,26 @@ for arg in "$@"; do
   esac
 done
 
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "Please run with sudo: sudo ./install.sh"
+  exit 1
+fi
+
+# ---- 0. Ensure PNG assets exist (auto-generate if cloned from GitHub without PNGs) ----
+if [[ ! -f "$GRUB_SRC/background.png" || ! -f "$GRUB_SRC/select_s.png" || ! -d "$GRUB_SRC/icons" || ! -f "$PLY_SRC/frame-00.png" ]]; then
+  if command -v node >/dev/null 2>&1; then
+    echo "[0/3] PNG assets missing — running generate-assets.mjs ..."
+    node "$SCRIPT_DIR/generate-assets.mjs"
+  else
+    echo "Error: Required PNG assets (background.png, icons, Plymouth frames) are missing" >&2
+    echo "       and 'node' is not installed on this laptop." >&2
+    echo "       Install Node.js first, then re-run:" >&2
+    echo "         sudo apt update && sudo apt install -y nodejs" >&2
+    echo "         sudo ./install.sh" >&2
+    exit 1
+  fi
+fi
+
 # Ask the user for their preferred auto-boot timeout if not passed via flag
 if [[ "$INSTALL_GRUB" -eq 1 && -z "$TIMEOUT" ]]; then
   if [[ -t 0 ]]; then
@@ -49,14 +69,8 @@ if [[ "$INSTALL_GRUB" -eq 1 && -z "$TIMEOUT" ]]; then
       *) TIMEOUT="-1" ;;
     esac
   else
-    # Non-interactive default: wait for Enter (no timer)
     TIMEOUT="-1"
   fi
-fi
-
-if [[ "${EUID}" -ne 0 ]]; then
-  echo "Please run with sudo: sudo ./install.sh"
-  exit 1
 fi
 
 # ---- 1. Install GRUB2 Theme ----
@@ -74,6 +88,13 @@ if [[ "$INSTALL_GRUB" -eq 1 ]]; then
   echo "[1/3] Installing dynamic GRUB2 theme to $THEME_DEST ..."
   mkdir -p "$THEME_DEST"
   cp -rf "$GRUB_SRC"/* "$THEME_DEST/"
+  chmod -R a+rX "$THEME_DEST"
+
+  # Double-check background.png & theme.txt really landed in /boot/grub/themes/
+  if [[ ! -f "$THEME_DEST/background.png" ]]; then
+    echo "Error: $THEME_DEST/background.png is missing after copy!" >&2
+    exit 1
+  fi
 
   # Hide the countdown progress bar cleanly when wait-for-Enter (-1) is selected
   if [[ "$TIMEOUT" == "-1" ]]; then
@@ -96,6 +117,9 @@ if [[ "$INSTALL_GRUB" -eq 1 ]]; then
       echo "${key}=${val}" >> /etc/default/grub
     fi
   }
+
+  # Disable any stale GRUB_BACKGROUND path that can trigger "background image not found"
+  sed -i 's|^GRUB_BACKGROUND=|#GRUB_BACKGROUND=|' /etc/default/grub
 
   # Auto-detect native panel resolution if --resolution=auto
   if [[ "$GFXMODE" == "auto" ]]; then
@@ -132,6 +156,7 @@ if [[ "$INSTALL_PLYMOUTH" -eq 1 ]] && command -v plymouth-set-default-theme >/de
   echo "[3/3] Installing animated Plymouth boot splash to $PLY_DEST ..."
   mkdir -p "$PLY_DEST"
   cp -rf "$PLY_SRC"/* "$PLY_DEST/"
+  chmod -R a+rX "$PLY_DEST"
 
   # Ensure "quiet splash" is present on kernel command line
   if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub; then
@@ -140,7 +165,6 @@ if [[ "$INSTALL_PLYMOUTH" -eq 1 ]] && command -v plymouth-set-default-theme >/de
     fi
   fi
 
-  # Register and activate theme (works on Debian/Ubuntu alternatives & Fedora/Arch)
   if command -v update-alternatives >/dev/null 2>&1; then
     update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \
       "$PLY_DEST/oled-ubuntu.plymouth" 100
