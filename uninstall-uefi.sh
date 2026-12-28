@@ -22,4 +22,18 @@ for candidate in /boot/efi/EFI/oled-boot /efi/EFI/oled-boot /boot/EFI/oled-boot;
   fi
 done
 
-echo "Done! Your original Ubuntu and Windows Boot Manager entries are intact."
+# Restore visible GRUB menu when removing OLED Dual-Boot
+if [[ -f /etc/default/grub ]]; then
+  sed -i 's|^GRUB_TIMEOUT_STYLE=.*|GRUB_TIMEOUT_STYLE=menu|' /etc/default/grub
+  sed -i 's|^GRUB_TIMEOUT=.*|GRUB_TIMEOUT=5|' /etc/default/grub
+  sed -i 's|^GRUB_DISABLE_OS_PROBER=.*|GRUB_DISABLE_OS_PROBER=false|' /etc/default/grub
+  if command -v update-grub >/dev/null 2>&1; then
+    update-grub
+  elif command -v grub2-mkconfig >/dev/null 2>&1; then
+    grub2-mkconfig -o /boot/grub2/grub.cfg
+  elif command -v grub-mkconfig >/dev/null 2>&1; then
+    grub-mkconfig -o /boot/grub/grub.cfg
+  fi
+fi
+
+echo "Done! Your original Ubuntu (with visible 5s GRUB menu) and Windows Boot Manager entries are intact."

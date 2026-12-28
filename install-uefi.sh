@@ -164,15 +164,43 @@ else
   echo "         Run manually: sudo efibootmgr --create --disk /dev/YOURDISK --part N --label 'OLED Dual-Boot' --loader '\\EFI\\oled-boot\\BOOTX64.EFI'" >&2
 fi
 
+# 4. Make Ubuntu boot DIRECTLY without showing a second GRUB menu!
+if [[ -f /etc/default/grub ]]; then
+  echo "[4/4] Setting GRUB to silent 0s handoff (direct boot into Ubuntu) ..."
+  cp /etc/default/grub "/etc/default/grub.backup.$(date +%Y%m%d-%H%M%S)"
+
+  set_grub_var() {
+    local key="$1" val="$2"
+    if grep -qE "^#?${key}=" /etc/default/grub; then
+      sed -i "s|^#\?${key}=.*|${key}=${val}|" /etc/default/grub
+    else
+      echo "${key}=${val}" >> /etc/default/grub
+    fi
+  }
+
+  set_grub_var "GRUB_TIMEOUT_STYLE" "hidden"
+  set_grub_var "GRUB_TIMEOUT" "0"
+  set_grub_var "GRUB_RECORDFAIL_TIMEOUT" "0"
+  set_grub_var "GRUB_DISABLE_OS_PROBER" "true"
+  sed -i 's|^GRUB_THEME=|#GRUB_THEME=|' /etc/default/grub
+
+  if command -v update-grub >/dev/null 2>&1; then
+    update-grub
+  elif command -v grub2-mkconfig >/dev/null 2>&1; then
+    grub2-mkconfig -o /boot/grub2/grub.cfg
+  elif command -v grub-mkconfig >/dev/null 2>&1; then
+    grub-mkconfig -o /boot/grub/grub.cfg
+  fi
+fi
+
 echo ""
 echo "================================================================"
 echo "Installed! Reboot to experience the real 60fps animated bootloader."
 echo "  <- / -> : Glide horizon beam + single smooth glow blink"
-echo "  Enter   : Slide to center + glow blink + echo ripples -> boot OS"
+echo "  Enter   : Slide to center + glow blink + echo ripples -> DIRECT boot"
 echo "  M       : Toggle Mono OLED <-> OS Color accents live"
-echo "  G       : Jump directly to Ubuntu/GRUB"
 echo "  Esc     : Restart"
 echo ""
-echo "Original Ubuntu & Windows Boot Manager entries are untouched!"
-echo "(On HP Victus, press F9 at startup anytime to pick them directly.)"
+echo "Both Ubuntu & Windows 11 now boot DIRECTLY (no second GRUB menu!)."
+echo "(Hold Shift right after picking Ubuntu if you ever need recovery mode.)"
 echo "================================================================"
