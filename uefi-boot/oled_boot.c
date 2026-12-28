@@ -1,32 +1,24 @@
 /*
  * OLED Dual-Boot Animated UEFI Bootloader (oled_boot.c)
  *
- * Runs directly inside UEFI via Graphics Output Protocol (GOP) at native
- * laptop resolution (1366x768, 1920x1080, 2560x1440, 4K, any aspect ratio).
+ * v2 — Real-time calibrated speed (rdtsc + dirty-rect Blt) + exact minimal UI:
+ *   - Top center:    •  GRUB BOOTLOADER
+ *   - Center:        Side-by-side vector-crisp Ubuntu (left) & Windows 11 (right)
+ *                    + velocity-stretched open horizon beam (no box, no circle)
+ *                    + active OS label (Ubuntu / Windows 11)
+ *   - Bottom center: [ <- ] PREV    [ -> ] NEXT    [ ENTER ] BOOT
+ *                    (flashes cleanly when pressed!)
  *
- * Matches the Remotion OLED Dual-Boot video:
- *   - Pure #000000 OLED background
- *   - Side-by-side vector-crisp Ubuntu (left) & Windows 11 (right)
- *   - Open velocity-stretched horizon beam selector (NO box, NO circle)
- *   - Single silky raised-cosine glow blink after landing on an icon:
- *       Windows 11: 1 -> 2 -> 3 -> 4 clockwise
- *       Ubuntu:     1 -> 2 -> 3 clockwise
- *   - Enter -> slides chosen OS to center -> single smooth blink ->
- *     twin ghost-echo silhouette ripples -> fade to black ->
- *     real UEFI chainload (LoadImage + StartImage)!
- *
- * Controls:
- *   Left / Right (or Up / Down / Tab): switch OS
- *   Enter / Space:                     boot selected OS
- *   M:                                 toggle Mono OLED <-> OS Color accents
- *   G:                                 fallback jump to GRUB immediately
- *   Esc:                               reboot to UEFI/reset
+ * Real-time timing:
+ *   Calibrates CPU TSC (rdtsc) once at startup against BS->Stall(50000) so
+ *   animations ALWAYS run at exact real-world speed regardless of how fast
+ *   or slow a laptop's UEFI GOP framebuffer Blt is.
  */
 
 #include <efi.h>
 #include <efilib.h>
 
-/* ---------------- Tiny freestanding math helpers (no libm needed!) ---------------- */
+/* ---------------- Tiny freestanding math helpers ---------------- */
 static double my_fabs(double x) { return x < 0.0 ? -x : x; }
 
 static double my_sqrt(double x) {
@@ -39,7 +31,6 @@ static double my_sqrt(double x) {
 static double my_hypot(double x, double y) { return my_sqrt(x * x + y * y); }
 
 static double my_sin(double x) {
-    /* Wrap to [-pi, pi] */
     const double PI = 3.14159265358979323846;
     const double TWO_PI = 6.28318530717958647692;
     while (x > PI) x -= TWO_PI;
@@ -65,7 +56,6 @@ static double my_atan2(double y, double x) {
 static double my_exp(double x) {
     if (x < -20.0) return 0.0;
     if (x > 20.0) return 485165195.0;
-    /* Range reduce via exp(x) = (exp(x/16))^16 */
     double y = x / 16.0;
     double t = 1.0 + y * (1.0 + y * 0.5 * (1.0 + y / 3.0 * (1.0 + y / 4.0 * (1.0 + y / 5.0))));
     t *= t; t *= t; t *= t; t *= t;
@@ -107,21 +97,33 @@ static double sdf_box(double x, double y, double cx, double cy, double hx, doubl
     return my_hypot(ox, oy) + (ins < 0.0 ? ins : 0.0) - r;
 }
 
+/* ---------------- Real-time x86_64 TSC clock ---------------- */
+static UINT64 read_tsc(void) {
+    UINT32 lo, hi;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((UINT64)hi << 32) | (UINT64)lo;
+}
+
+static double g_tsc_per_sec = 2500000000.0;
+
+static void calibrate_tsc(void) {
+    UINT64 t0 = read_tsc();
+    uefi_call_wrapper(BS->Stall, 1, 50000); /* 50 ms exact firmware stall */
+    UINT64 t1 = read_tsc();
+    if (t1 > t0) {
+        g_tsc_per_sec = (double)(t1 - t0) * 20.0; /* 50ms * 20 = 1s */
+    }
+}
+
 /* ---------------- Precomputed crisp SDF segment sprites ---------------- */
-/*
- * Each segment (3 for Ubuntu, 4 for Windows) stores 2 compact bytes per pixel:
- *   alpha (0..255) = crisp antialiased vector edge
- *   glow  (0..255) = smooth outer Gaussian halo falloff
- * Every 60fps frame only performs fast integer blends — zero trig per pixel!
- */
 typedef struct {
     INT32 size;
-    UINT8 *alpha; /* size * size */
-    UINT8 *glow;  /* size * size */
+    UINT8 *alpha;
+    UINT8 *glow;
 } SegLayer;
 
 static SegLayer g_ubuntu[3];
-static SegLayer g_ubuntu_full; /* merged silhouette for ghost-echo ripples */
+static SegLayer g_ubuntu_full;
 static SegLayer g_windows[4];
 static SegLayer g_windows_full;
 
@@ -136,9 +138,9 @@ static void build_ubuntu_layers(INT32 size) {
     const double DEG = 3.14159265358979323846 / 180.0;
     const double ring_mid = 54.0, ring_half = 11.75;
     const double head_orbit = 74.0, head_r = 17.5, cut_r = 26.0, gap_half = 5.4;
-    const double scale = 256.0 / (double)size; /* generous padding for soft glow */
+    const double scale = 256.0 / (double)size;
 
-    const double head_ang[3] = {180.0, 300.0, 60.0};
+    const double head_ang[3]  = {180.0, 300.0, 60.0};
     const double sec_start[3] = {120.0, 240.0, 0.0};
     const double sec_end[3]   = {240.0, 360.0, 120.0};
     const double gap_ang[3]   = {0.0, 120.0, 240.0};
@@ -182,7 +184,6 @@ static void build_ubuntu_layers(INT32 size) {
                 double head_a = smoothstep(0.95, -0.95, d_head);
                 double a = dmax(arc_a, head_a);
 
-                /* Soft outer glow halo around this segment's head & arc */
                 double d_arc_g = in_sec ? dmax(0.0, d_ring) : 100.0;
                 double d_head_g = dmax(0.0, d_head);
                 double gd = dmin(d_arc_g, d_head_g);
@@ -233,16 +234,35 @@ static void build_windows_layers(INT32 size) {
     }
 }
 
-/* ---------------- Framebuffer & blending helpers ---------------- */
+/* ---------------- Framebuffer & fast dirty-rect blitting ---------------- */
 static EFI_GRAPHICS_OUTPUT_PROTOCOL *g_gop = NULL;
 static EFI_GRAPHICS_OUTPUT_BLT_PIXEL *g_fb = NULL;
 static INT32 g_w = 0, g_h = 0;
 
-static void clear_fb(void) {
-    ZeroMem(g_fb, (UINTN)(g_w * g_h) * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+static void clear_rect(INT32 x0, INT32 y0, INT32 x1, INT32 y1) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > g_w) x1 = g_w;
+    if (y1 > g_h) y1 = g_h;
+    if (x1 <= x0 || y1 <= y0) return;
+    UINTN row_bytes = (UINTN)(x1 - x0) * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL);
+    for (INT32 y = y0; y < y1; y++) {
+        ZeroMem(&g_fb[y * g_w + x0], row_bytes);
+    }
 }
 
-/* Screen/additive blend for pure OLED black (crisp, zero fog) */
+static void blit_rect(INT32 x0, INT32 y0, INT32 x1, INT32 y1) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > g_w) x1 = g_w;
+    if (y1 > g_h) y1 = g_h;
+    if (x1 <= x0 || y1 <= y0) return;
+    uefi_call_wrapper(g_gop->Blt, 10, g_gop, g_fb, EfiBltBufferToVideo,
+                      (UINTN)x0, (UINTN)y0, (UINTN)x0, (UINTN)y0,
+                      (UINTN)(x1 - x0), (UINTN)(y1 - y0),
+                      (UINTN)g_w * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+}
+
 static void blend_px(INT32 x, INT32 y, UINT8 r, UINT8 g, UINT8 b, double alpha) {
     if (x < 0 || y < 0 || x >= g_w || y >= g_h || alpha <= 0.004) return;
     if (alpha > 1.0) alpha = 1.0;
@@ -255,6 +275,174 @@ static void blend_px(INT32 x, INT32 y, UINT8 r, UINT8 g, UINT8 b, double alpha) 
     p->Blue  = (UINT8)(nb > 255 ? 255 : nb);
 }
 
+/* ---------------- Crisp built-in 5x7 uppercase font (zero external files!) ---------------- */
+typedef struct { char ch; UINT8 rows[7]; } Glyph5x7;
+static const Glyph5x7 g_font[] = {
+    {'A', {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}},
+    {'B', {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}},
+    {'C', {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}},
+    {'D', {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E}},
+    {'E', {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}},
+    {'F', {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}},
+    {'G', {0x0E,0x11,0x10,0x17,0x11,0x11,0x0E}},
+    {'H', {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}},
+    {'I', {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}},
+    {'L', {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}},
+    {'N', {0x11,0x19,0x15,0x13,0x11,0x11,0x11}},
+    {'O', {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}},
+    {'P', {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}},
+    {'R', {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}},
+    {'S', {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}},
+    {'T', {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}},
+    {'U', {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}},
+    {'V', {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}},
+    {'W', {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}},
+    {'X', {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}},
+    {'1', {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}},
+    {' ', {0x00,0x00,0x00,0x00,0x00,0x00,0x00}},
+};
+
+static const UINT8 *find_glyph(char c) {
+    if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+    for (UINTN i = 0; i < sizeof(g_font) / sizeof(g_font[0]); i++) {
+        if (g_font[i].ch == c) return g_font[i].rows;
+    }
+    return NULL;
+}
+
+static INT32 text_width(const char *s, INT32 px_scale, INT32 tracking) {
+    INT32 len = 0;
+    while (s[len]) len++;
+    if (len == 0) return 0;
+    return len * (5 * px_scale) + (len - 1) * tracking;
+}
+
+static void draw_text(const char *s, INT32 x, INT32 y, INT32 px_scale,
+                      INT32 tracking, UINT8 r, UINT8 g, UINT8 b, double alpha) {
+    if (alpha <= 0.005) return;
+    INT32 cx = x;
+    for (const char *p = s; *p; p++) {
+        const UINT8 *rows = find_glyph(*p);
+        if (rows) {
+            for (INT32 ry = 0; ry < 7; ry++) {
+                UINT8 bits = rows[ry];
+                for (INT32 rx = 0; rx < 5; rx++) {
+                    if (bits & (1 << (4 - rx))) {
+                        for (INT32 dy = 0; dy < px_scale; dy++) {
+                            for (INT32 dx = 0; dx < px_scale; dx++) {
+                                blend_px(cx + rx * px_scale + dx, y + ry * px_scale + dy, r, g, b, alpha);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cx += 5 * px_scale + tracking;
+    }
+}
+
+static void draw_disc(INT32 cx, INT32 cy, INT32 r, UINT8 cr, UINT8 cg, UINT8 cb, double alpha) {
+    for (INT32 y = cy - r - 1; y <= cy + r + 1; y++) {
+        for (INT32 x = cx - r - 1; x <= cx + r + 1; x++) {
+            double d = my_hypot((double)(x - cx), (double)(y - cy)) - (double)r;
+            double a = smoothstep(0.9, -0.9, d) * alpha;
+            if (a > 0.005) blend_px(x, y, cr, cg, cb, a);
+        }
+    }
+}
+
+static void draw_round_box(INT32 x0, INT32 y0, INT32 w, INT32 h, double rad,
+                           double border_alpha, double fill_alpha) {
+    double cx = x0 + w * 0.5, cy = y0 + h * 0.5;
+    double hx = w * 0.5, hy = h * 0.5;
+    for (INT32 y = y0 - 1; y <= y0 + h + 1; y++) {
+        for (INT32 x = x0 - 1; x <= x0 + w + 1; x++) {
+            double d = sdf_box((double)x, (double)y, cx, cy, hx, hy, rad);
+            if (fill_alpha > 0.005 && d <= 0.6) {
+                double fa = smoothstep(0.6, -0.6, d) * fill_alpha;
+                blend_px(x, y, 255, 255, 255, fa);
+            }
+            double bd = my_fabs(d) - 0.65;
+            if (border_alpha > 0.005 && bd <= 0.9) {
+                double ba = smoothstep(0.9, -0.6, bd) * border_alpha;
+                blend_px(x, y, 255, 255, 255, ba);
+            }
+        }
+    }
+}
+
+static void draw_arrow(INT32 cx, INT32 cy, INT32 dir, INT32 len, UINT8 cr, UINT8 cg, UINT8 cb, double alpha) {
+    /* dir: -1 left arrow, +1 right arrow */
+    for (INT32 dx = -len; dx <= len; dx++) {
+        blend_px(cx + dx, cy,     cr, cg, cb, alpha);
+        blend_px(cx + dx, cy + 1, cr, cg, cb, alpha * 0.65);
+    }
+    INT32 tip = cx + dir * len;
+    for (INT32 k = 0; k <= len / 2 + 1; k++) {
+        blend_px(tip - dir * k, cy - k, cr, cg, cb, alpha);
+        blend_px(tip - dir * k, cy + k, cr, cg, cb, alpha);
+    }
+}
+
+/* ---------------- Draw header ("• GRUB BOOTLOADER") & bottom keycaps ---------------- */
+static void draw_header(double alpha, INT32 *out_y1) {
+    INT32 s = g_h >= 1200 ? 3 : 2;
+    INT32 track = s * 2 + 2;
+    const char *title = "GRUB BOOTLOADER";
+    INT32 tw = text_width(title, s, track);
+    INT32 dot_r = s + 1;
+    INT32 gap = s * 5;
+    INT32 total_w = dot_r * 2 + gap + tw;
+    INT32 sx = (g_w - total_w) / 2;
+    INT32 sy = g_h / 18;
+    draw_disc(sx + dot_r, sy + (7 * s) / 2, dot_r, 255, 255, 255, 0.44 * alpha);
+    draw_text(title, sx + dot_r * 2 + gap, sy, s, track, 255, 255, 255, 0.44 * alpha);
+    if (out_y1) *out_y1 = sy + 7 * s + 10;
+}
+
+static void draw_key_hints(double alpha, double flash_left, double flash_right, double flash_enter, INT32 *out_y0) {
+    INT32 s = g_h >= 1200 ? 3 : 2;
+    INT32 track = s + 1;
+    INT32 box_h = 7 * s + 14;
+    INT32 arrow_w = box_h + 4;
+    INT32 enter_w = text_width("ENTER", s, track) + 22;
+    INT32 lab_gap = 10;
+    INT32 grp_gap = 34;
+
+    INT32 w_prev  = arrow_w + lab_gap + text_width("PREV", s, track);
+    INT32 w_next  = arrow_w + lab_gap + text_width("NEXT", s, track);
+    INT32 w_boot  = enter_w + lab_gap + text_width("BOOT", s, track);
+    INT32 total_w = w_prev + grp_gap + w_next + grp_gap + w_boot;
+
+    INT32 y = g_h - g_h / 16 - box_h / 2;
+    INT32 x = (g_w - total_w) / 2;
+    if (out_y0) *out_y0 = y - 6;
+
+    /* [ <- ] PREV */
+    double aL = alpha * (0.42 + 0.58 * flash_left);
+    draw_round_box(x, y, arrow_w, box_h, 6.0, (0.28 + 0.72 * flash_left) * alpha, 0.90 * flash_left * alpha);
+    UINT8 icL = flash_left > 0.55 ? 0 : 255;
+    draw_arrow(x + arrow_w / 2, y + box_h / 2, -1, 5, icL, icL, icL, flash_left > 0.55 ? 1.0 : aL);
+    draw_text("PREV", x + arrow_w + lab_gap, y + 7, s, track, 255, 255, 255, aL);
+    x += w_prev + grp_gap;
+
+    /* [ -> ] NEXT */
+    double aR = alpha * (0.42 + 0.58 * flash_right);
+    draw_round_box(x, y, arrow_w, box_h, 6.0, (0.28 + 0.72 * flash_right) * alpha, 0.90 * flash_right * alpha);
+    UINT8 icR = flash_right > 0.55 ? 0 : 255;
+    draw_arrow(x + arrow_w / 2, y + box_h / 2, +1, 5, icR, icR, icR, flash_right > 0.55 ? 1.0 : aR);
+    draw_text("NEXT", x + arrow_w + lab_gap, y + 7, s, track, 255, 255, 255, aR);
+    x += w_next + grp_gap;
+
+    /* [ ENTER ] BOOT */
+    double aE = alpha * (0.42 + 0.58 * flash_enter);
+    draw_round_box(x, y, enter_w, box_h, 6.0, (0.28 + 0.72 * flash_enter) * alpha, 0.90 * flash_enter * alpha);
+    UINT8 icE = flash_enter > 0.55 ? 0 : 255;
+    draw_text("ENTER", x + 11, y + 7, s, track, icE, icE, icE, flash_enter > 0.55 ? 1.0 : aE);
+    draw_text("BOOT", x + enter_w + lab_gap, y + 7, s, track, 255, 255, 255, aE);
+}
+
+/* ---------------- Icon / beam / halo drawing ---------------- */
 static void draw_layer(const SegLayer *L, INT32 cx, INT32 cy, double scale,
                        double opacity, double glow_strength,
                        UINT8 cr, UINT8 cg, UINT8 cb,
@@ -296,7 +484,7 @@ static void draw_horizon_beam(double bx, double by, double half_w, double core_h
                               double alpha, UINT8 r, UINT8 g, UINT8 b) {
     if (alpha <= 0.005) return;
     INT32 x0 = (INT32)(bx - half_w), x1 = (INT32)(bx + half_w);
-    INT32 y0 = (INT32)(by - 14),     y1 = (INT32)(by + 14);
+    INT32 y0 = (INT32)(by - 12),     y1 = (INT32)(by + 12);
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > g_w) x1 = g_w;
@@ -312,7 +500,7 @@ static void draw_horizon_beam(double bx, double by, double half_w, double core_h
             double lum = 0.0;
             if (dy <= 1.0) lum = dmax(lum, 0.55 * fade);
             if (dx <= core_hw && dy <= 1.8) lum = dmax(lum, 0.98);
-            double gl = my_exp(-(dy * dy) / 20.0) * my_exp(-(dx * dx) / (core_hw * core_hw * 1.5)) * 0.22;
+            double gl = my_exp(-(dy * dy) / 18.0) * my_exp(-(dx * dx) / (core_hw * core_hw * 1.5)) * 0.22;
             lum = dmax(lum, gl);
             if (lum > 0.008) blend_px(x, y, r, g, b, lum * alpha);
         }
@@ -360,12 +548,7 @@ static void draw_tight_halo(INT32 cx, INT32 cy, INT32 radius, double alpha,
     }
 }
 
-static void present(void) {
-    uefi_call_wrapper(g_gop->Blt, 10, g_gop, g_fb, EfiBltBufferToVideo,
-                      0, 0, 0, 0, (UINTN)g_w, (UINTN)g_h, 0);
-}
-
-/* ---------------- Raised-cosine smooth blink wave (matches Remotion 1:1) ---------------- */
+/* ---------------- Smooth raised-cosine blink wave ---------------- */
 typedef struct { double alpha, scale, glow; } BlinkState;
 
 static BlinkState eval_blink(double elapsed, double start, int idx, double step, double dur) {
@@ -377,9 +560,9 @@ static BlinkState eval_blink(double elapsed, double start, int idx, double step,
     double dip = 0.5 - 0.5 * my_cos(dmin(1.0, u / 0.58) * 6.28318530717958647692);
     bs.alpha = is_dip ? (1.0 - 0.68 * dip) : 1.0;
     double gw = u >= 0.22 ? my_sin(((u - 0.22) / 0.78) * 3.14159265358979323846) : 0.0;
-    double g = gw > 0.0 ? gw * gw * 0.78 : 0.0;
+    double g = gw > 0.0 ? gw * gw * 0.72 : 0.0;
     bs.glow = g;
-    bs.scale = 1.0 - 0.04 * (is_dip ? dip : 0.0) + 0.03 * g;
+    bs.scale = 1.0 - 0.035 * (is_dip ? dip : 0.0) + 0.025 * g;
     return bs;
 }
 
@@ -445,9 +628,9 @@ static EFI_STATUS boot_windows(EFI_HANDLE ih) {
 }
 
 /* ---------------- Optional oled-boot.cfg reader ---------------- */
-static double g_timeout_sec = 0.0; /* 0 = wait indefinitely for Enter */
-static int g_color_mode = 0;       /* 0 = Mono OLED, 1 = OS Color accents */
-static int g_default_os = 0;       /* 0 = Ubuntu, 1 = Windows */
+static double g_timeout_sec = 0.0;
+static int g_color_mode = 0;
+static int g_default_os = 0;
 
 static void read_config(EFI_HANDLE ih) {
     EFI_LOADED_IMAGE *li = NULL;
@@ -493,7 +676,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_STATUS st = uefi_call_wrapper(BS->LocateProtocol, 3,
         &gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&g_gop);
     if (EFI_ERROR(st) || !g_gop) {
-        Print(L"GOP graphics unavailable — falling back to Ubuntu/Windows.\n");
+        Print(L"GOP unavailable.\n");
         boot_ubuntu(ImageHandle);
         return boot_windows(ImageHandle);
     }
@@ -504,51 +687,86 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         (UINTN)(g_w * g_h) * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
     if (!g_fb) return EFI_OUT_OF_RESOURCES;
 
+    /* Initial clear to pure OLED black once */
+    blit_rect(0, 0, g_w, g_h);
+
+    calibrate_tsc();
     read_config(ImageHandle);
 
-    /* Scale logo size dynamically to ANY laptop screen resolution */
-    INT32 base_size = g_h / 4; /* ~270px buffer @ 1080p (~200px visible mark) */
+    /* Scale logo size dynamically to ANY laptop resolution */
+    INT32 base_size = g_h / 4;
     if (base_size < 140) base_size = 140;
-    if (base_size > 420) base_size = 420;
+    if (base_size > 400) base_size = 400;
     build_ubuntu_layers(base_size);
     build_windows_layers(base_size);
 
     INT32 cx = g_w / 2;
-    INT32 cy = g_h / 2 - (g_h / 48);
-    double icon_offset = (double)g_w * 0.115; /* crisp balanced separation on any width */
+    INT32 cy = g_h / 2 - (g_h / 42);
+    double icon_offset = (double)g_w * 0.115;
 
-    int selected = g_default_os;      /* 0 = Ubuntu, 1 = Windows */
+    /* Tight center dirty band containing logos, ripples, beam, and active OS label */
+    INT32 band_x0 = cx - (INT32)(icon_offset + base_size * 0.96);
+    INT32 band_x1 = cx + (INT32)(icon_offset + base_size * 0.96);
+    INT32 band_y0 = cy - (INT32)(base_size * 0.98);
+    INT32 band_y1 = cy + (INT32)(base_size * 0.96);
+    if (band_x0 < 0) band_x0 = 0;
+    if (band_y0 < 0) band_y0 = 0;
+    if (band_x1 > g_w) band_x1 = g_w;
+    if (band_y1 > g_h) band_y1 = g_h;
+
+    /* Chrome bands (top header & bottom key hints — redrawn only when alpha/flash changes!) */
+    INT32 hdr_y1 = g_h / 10 + 16;
+    INT32 ftr_y0 = g_h - g_h / 7;
+
+    int selected = g_default_os;
     double sel_pos = (double)selected;
     double sel_start_pos = sel_pos;
     double sel_move_t = 1.0;
 
+    UINT64 tsc_start = read_tsc();
     double t = 0.0;
-    const double dt = 1.0 / 60.0;     /* smooth 60fps pacing */
+    double prev_t = 0.0;
     double cd_remaining = g_timeout_sec;
 
     double ubu_blink_start = -1.0;
     double win_blink_start = -1.0;
     int blink_armed = 0;
 
+    double flash_left_t = -1.0;
+    double flash_right_t = -1.0;
+    double flash_enter_t = -1.0;
+
     int booting = 0;
     double boot_t = 0.0;
     int boot_blink_fired = 0;
 
-    /* Drain stray keypresses from firmware boot */
+    double last_chrome = -1.0;
+    double last_fl = -1.0, last_fr = -1.0, last_fe = -1.0;
+
+    /* Drain stray keypresses */
     EFI_INPUT_KEY key;
     while (!EFI_ERROR(uefi_call_wrapper(ST->ConIn->ReadKeyStroke, 2, ST->ConIn, &key))) {}
 
     for (;;) {
+        /* Real wall-clock time via calibrated TSC — NEVER slow-motion on any GOP speed! */
+        t = (double)(read_tsc() - tsc_start) / g_tsc_per_sec;
+        double dt = t - prev_t;
+        if (dt < 0.0) dt = 0.0;
+        if (dt > 0.12) dt = 0.12;
+        prev_t = t;
+
         /* 1. Poll keyboard non-blockingly every frame */
         while (!EFI_ERROR(uefi_call_wrapper(ST->ConIn->ReadKeyStroke, 2, ST->ConIn, &key))) {
             if (booting) continue;
             if (key.ScanCode == SCAN_RIGHT || key.ScanCode == SCAN_DOWN) {
+                flash_right_t = t;
                 if (selected != 1) {
                     sel_start_pos = sel_pos; sel_move_t = 0.0;
                     selected = 1; blink_armed = 1;
                     cd_remaining = g_timeout_sec;
                 }
             } else if (key.ScanCode == SCAN_LEFT || key.ScanCode == SCAN_UP) {
+                flash_left_t = t;
                 if (selected != 0) {
                     sel_start_pos = sel_pos; sel_move_t = 0.0;
                     selected = 0; blink_armed = 1;
@@ -557,8 +775,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             } else if (key.UnicodeChar == L'\t') {
                 sel_start_pos = sel_pos; sel_move_t = 0.0;
                 selected = 1 - selected; blink_armed = 1;
+                if (selected == 1) flash_right_t = t; else flash_left_t = t;
                 cd_remaining = g_timeout_sec;
             } else if (key.UnicodeChar == L'\r' || key.UnicodeChar == L'\n' || key.UnicodeChar == L' ') {
+                flash_enter_t = t;
                 booting = 1; boot_t = 0.0; boot_blink_fired = 0;
             } else if (key.UnicodeChar == L'm' || key.UnicodeChar == L'M') {
                 g_color_mode = !g_color_mode;
@@ -569,13 +789,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             }
         }
 
-        /* 2. Advance animation clocks */
-        t += dt;
+        /* 2. Snappy real-time animation progression */
         if (!booting && sel_move_t < 1.0) {
-            sel_move_t = dmin(1.0, sel_move_t + dt / 0.36);
+            sel_move_t = dmin(1.0, sel_move_t + dt / 0.28); /* crisp 280ms glide */
             double e = ease_in_out_cubic(sel_move_t);
             sel_pos = sel_start_pos + ((double)selected - sel_start_pos) * e;
-            /* Fire ONE silky blink strictly after the beam lands on the icon */
             if (sel_move_t >= 1.0 && blink_armed) {
                 blink_armed = 0;
                 if (selected == 0) ubu_blink_start = t;
@@ -583,10 +801,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             }
         }
 
-        /* Optional auto-boot countdown */
         if (!booting && g_timeout_sec > 0.0) {
             cd_remaining -= dt;
             if (cd_remaining <= 0.0) {
+                flash_enter_t = t;
                 booting = 1; boot_t = 0.0; boot_blink_fired = 0;
             }
         }
@@ -595,63 +813,71 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         double fade_out = 1.0;
         if (booting) {
             boot_t += dt;
-            center_glide = ease_out_expo(clamp01(boot_t / 0.56));
-            if (boot_t >= 0.56 && !boot_blink_fired) {
+            center_glide = ease_out_expo(clamp01(boot_t / 0.38)); /* snappy 380ms center glide */
+            if (boot_t >= 0.38 && !boot_blink_fired) {
                 boot_blink_fired = 1;
                 if (selected == 0) ubu_blink_start = t;
                 else               win_blink_start = t;
             }
-            if (boot_t > 1.75) {
-                fade_out = 1.0 - smoothstep(1.75, 2.25, boot_t);
+            if (boot_t > 1.25) {
+                fade_out = 1.0 - smoothstep(1.25, 1.58, boot_t);
             }
-            if (boot_t >= 2.30) {
-                clear_fb(); present();
+            if (boot_t >= 1.62) {
+                clear_rect(0, 0, g_w, g_h);
+                blit_rect(0, 0, g_w, g_h);
                 if (selected == 0) boot_ubuntu(ImageHandle);
                 else               boot_windows(ImageHandle);
-                /* If chainload fails, fall back cleanly to the other loader */
                 if (selected == 0) boot_windows(ImageHandle);
                 else               boot_ubuntu(ImageHandle);
                 return EFI_NOT_FOUND;
             }
         }
 
-        double master = smoothstep(0.0, 0.35, t) * fade_out;
-        double chrome = smoothstep(0.18, 0.55, t) * (1.0 - smoothstep(0.0, 0.32, boot_t));
+        double master = smoothstep(0.0, 0.25, t) * fade_out;
+        double chrome = smoothstep(0.14, 0.42, t) * (1.0 - smoothstep(0.0, 0.24, boot_t));
         double mid_flight = 1.0 - my_fabs(sel_pos - 0.5) * 2.0;
 
-        /* Accent RGB values */
+        double fl = (flash_left_t >= 0.0 && (t - flash_left_t) < 0.22) ? (1.0 - (t - flash_left_t) / 0.22) : 0.0;
+        double fr = (flash_right_t >= 0.0 && (t - flash_right_t) < 0.22) ? (1.0 - (t - flash_right_t) / 0.22) : 0.0;
+        double fe = (flash_enter_t >= 0.0 && (t - flash_enter_t) < 0.26) ? (1.0 - (t - flash_enter_t) / 0.26) : 0.0;
+
         UINT8 u_r = 255, u_g = 255, u_b = 255;
         UINT8 w_r = 255, w_g = 255, w_b = 255;
         if (g_color_mode) {
-            u_r = 233; u_g = 84;  u_b = 32;  /* Ubuntu orange */
-            w_r = 0;   w_g = 164; w_b = 239; /* Windows cyan */
+            u_r = 233; u_g = 84;  u_b = 32;
+            w_r = 0;   w_g = 164; w_b = 239;
         }
-
         UINT8 ar = sel_pos < 0.5 ? u_r : w_r;
         UINT8 ag = sel_pos < 0.5 ? u_g : w_g;
         UINT8 ab = sel_pos < 0.5 ? u_b : w_b;
 
-        /* 3. Compose pure #000000 OLED frame */
-        clear_fb();
+        /* 3. Redraw ONLY the tight center dirty band (5x-10x faster!) */
+        clear_rect(band_x0, band_y0, band_x1, band_y1);
 
         double beam_x = (double)cx + (sel_pos * 2.0 - 1.0) * icon_offset;
         double halo_x = beam_x * (1.0 - center_glide) + (double)cx * center_glide;
-        draw_tight_halo((INT32)halo_x, cy, (INT32)(base_size * 0.85),
-                        (g_color_mode ? 0.11 : 0.05) * master, ar, ag, ab);
+        draw_tight_halo((INT32)halo_x, cy, (INT32)(base_size * 0.78),
+                        (g_color_mode ? 0.11 : 0.048) * master, ar, ag, ab);
 
         draw_divider(cx, cy, g_h / 22, chrome * master);
 
-        /* Open horizon beam with velocity stretch during glide */
         double beam_hw = (double)base_size * 0.32 * (1.0 + mid_flight * 0.85);
         double core_hw = (double)base_size * 0.105 * (1.0 + mid_flight * 0.85);
         draw_horizon_beam(beam_x, (double)cy + base_size * 0.56, beam_hw, core_hw,
                           chrome * master, ar, ag, ab);
 
-        /* Ghost-echo silhouette ripples radiating from centered chosen OS */
-        if (booting && boot_t >= 0.82) {
-            const double e_start[2] = {0.82, 1.04};
-            const double e_dur[2]   = {0.85, 0.90};
-            const double e_max[2]   = {1.56, 1.88};
+        /* Active OS name cleanly underneath beam */
+        INT32 ls = g_h >= 1200 ? 3 : 2;
+        const char *active_label = sel_pos < 0.5 ? "UBUNTU" : "WINDOWS 11";
+        INT32 lw = text_width(active_label, ls, ls + 1);
+        draw_text(active_label, (INT32)beam_x - lw / 2, (INT32)(cy + base_size * 0.68),
+                  ls, ls + 1, 255, 255, 255, 0.92 * chrome * master);
+
+        /* Ghost-echo silhouette ripples after centered boot blink starts */
+        if (booting && boot_t >= 0.58) {
+            const double e_start[2] = {0.58, 0.76};
+            const double e_dur[2]   = {0.65, 0.72};
+            const double e_max[2]   = {1.54, 1.84};
             const double e_peak[2]  = {0.24, 0.13};
             for (int e = 0; e < 2; e++) {
                 double p = (boot_t - e_start[e]) / e_dur[e];
@@ -668,7 +894,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             }
         }
 
-        /* Positions, scales, opacities */
         double ubu_x = (double)cx - icon_offset;
         double win_x = (double)cx + icon_offset;
         double ubu_op = (0.30 + 0.70 * (1.0 - sel_pos)) * master;
@@ -679,8 +904,8 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         double win_y = (double)cy + (3.0 - 6.0 * sel_pos);
 
         if (booting) {
-            double exit_fade = 1.0 - smoothstep(0.05, 0.42, boot_t);
-            double exit_shift = smoothstep(0.05, 0.46, boot_t) * (base_size * 0.22);
+            double exit_fade = 1.0 - smoothstep(0.04, 0.30, boot_t);
+            double exit_shift = smoothstep(0.04, 0.34, boot_t) * (base_size * 0.22);
             if (selected == 0) {
                 ubu_x = ubu_x * (1.0 - center_glide) + (double)cx * center_glide;
                 ubu_y = ubu_y * (1.0 - center_glide) + (double)cy * center_glide;
@@ -698,28 +923,44 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             }
         }
 
-        /* Draw Ubuntu (3 segments clockwise with smooth glow blink) */
+        /* Crisp single smooth glow blink (snappier timing: 0.11s step, 0.28s pulse) */
         for (int i = 0; i < 3; i++) {
-            BlinkState bs = eval_blink(t, ubu_blink_start, i, 0.16, 0.44);
+            BlinkState bs = eval_blink(t, ubu_blink_start, i, 0.11, 0.30);
             draw_layer(&g_ubuntu[i], (INT32)ubu_x, (INT32)ubu_y, ubu_sc * bs.scale,
                        ubu_op * bs.alpha, bs.glow * ubu_op,
                        255, 255, 255, u_r, u_g, u_b);
         }
-
-        /* Draw Windows 11 (4 panes clockwise with smooth glow blink) */
         for (int i = 0; i < 4; i++) {
-            BlinkState bs = eval_blink(t, win_blink_start, i, 0.14, 0.40);
+            BlinkState bs = eval_blink(t, win_blink_start, i, 0.10, 0.28);
             draw_layer(&g_windows[i], (INT32)win_x, (INT32)win_y, win_sc * bs.scale,
                        win_op * bs.alpha, bs.glow * win_op,
                        255, 255, 255, w_r, w_g, w_b);
         }
 
-        /* Optional hairline countdown bar (only when timeout > 0) */
-        if (!booting && g_timeout_sec > 0.0) {
-            draw_countdown_bar(cx, g_h - g_h / 12, g_w / 14, cd_remaining / g_timeout_sec, chrome * master);
+        blit_rect(band_x0, band_y0, band_x1, band_y1);
+
+        /* 4. Redraw header & bottom key hints ONLY when they actually changed! */
+        double chrome_now = chrome * master;
+        if (my_fabs(chrome_now - last_chrome) > 0.008 ||
+            my_fabs(fl - last_fl) > 0.02 ||
+            my_fabs(fr - last_fr) > 0.02 ||
+            my_fabs(fe - last_fe) > 0.02 ||
+            (g_timeout_sec > 0.0 && !booting)) {
+            clear_rect(0, 0, g_w, hdr_y1);
+            draw_header(chrome_now, NULL);
+            blit_rect(0, 0, g_w, hdr_y1);
+
+            clear_rect(0, ftr_y0, g_w, g_h);
+            if (!booting && g_timeout_sec > 0.0) {
+                draw_countdown_bar(cx, ftr_y0 + 10, g_w / 14, cd_remaining / g_timeout_sec, chrome_now);
+            }
+            draw_key_hints(chrome_now, fl, fr, fe, NULL);
+            blit_rect(0, ftr_y0, g_w, g_h);
+
+            last_chrome = chrome_now;
+            last_fl = fl; last_fr = fr; last_fe = fe;
         }
 
-        present();
-        uefi_call_wrapper(BS->Stall, 1, 16000); /* ~60fps pacing */
+        uefi_call_wrapper(BS->Stall, 1, 8000); /* light cap (~120fps max; real speed via rdtsc!) */
     }
 }
